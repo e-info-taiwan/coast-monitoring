@@ -167,6 +167,13 @@ func TestEventSubmissionMergeConfirmationPostgres(t *testing.T) {
 	if publicSnapshot() != before {
 		t.Fatal("merging changed the published version")
 	}
+	var mergedPayload []byte
+	must(tx.QueryRow(ctx, `SELECT payload FROM event_working_result WHERE event_id=$1`, first.EventDBID).Scan(&mergedPayload))
+	var mergedSubmission service.ReefCheckSurveySubmission
+	must(json.Unmarshal(mergedPayload, &mergedSubmission))
+	if mergedSubmission.Event.SiteNameZH != "Submission workflow fixture" || mergedSubmission.Event.SiteNameENLookup != "SubmissionWorkflow" {
+		t.Fatalf("merged site names did not inherit event: %+v", mergedSubmission.Event)
+	}
 	review, err = repo.MergeReview(ctx, first.EventDBID)
 	must(err)
 	if err = repo.ConfirmEvent(ctx, first.EventDBID, review.Version, admin); !errors.Is(err, service.ErrValidation) {

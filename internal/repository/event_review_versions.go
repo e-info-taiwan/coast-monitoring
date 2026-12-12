@@ -83,7 +83,7 @@ func (r ReefDataRepository) EditEventSubmission(ctx context.Context, id int, sid
 			return err
 		}
 		for path := range in.Resolutions {
-			if path == "/format" || path == "/event/site_id" || path == "/event/survey_date" {
+			if path == "/format" || path == "/event/site_id" || path == "/event/survey_date" || path == "/event/site_name_zh" || path == "/event/site_name_en__lookup" {
 				return fmt.Errorf("%w: 無法修改場次歸屬或來源格式", service.ErrValidation)
 			}
 		}
@@ -91,6 +91,8 @@ func (r ReefDataRepository) EditEventSubmission(ctx context.Context, id int, sid
 		if err != nil {
 			return err
 		}
+		sub.Event.SiteNameZH = review.Event.SiteName
+		sub.Event.SiteNameENLookup = review.Event.SiteEnglish
 		sub.ActivityCode = ""
 		raw, err := json.Marshal(sub)
 		if err != nil {
@@ -264,6 +266,8 @@ func (r ReefDataRepository) MergeEvent(ctx context.Context, id int, in service.E
 		if err != nil {
 			return err
 		}
+		sub.Event.SiteNameZH = review.Event.SiteName
+		sub.Event.SiteNameENLookup = review.Event.SiteEnglish
 		if sub.Event.SiteID != review.Event.SiteID || sub.Event.SurveyDate != review.Event.SurveyDate {
 			return fmt.Errorf("%w: 請先核對場次歸屬", service.ErrValidation)
 		}

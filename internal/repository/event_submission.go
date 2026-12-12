@@ -144,6 +144,7 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 	if err != nil {
 		return
 	}
+	out.Fields = eventSiteFields(out.Fields, out.Event)
 	for i := range out.Fields {
 		f := &out.Fields[i]
 		var baseline any
@@ -178,6 +179,7 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 			return
 		}
 		out.CandidateFields, err = service.MergeFields([]service.EventSubmission{{ID: 0, Payload: out.Candidate}})
+		out.CandidateFields = eventSiteFields(out.CandidateFields, out.Event)
 		if err != nil {
 			return
 		}
@@ -188,4 +190,26 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 	b, _ := json.Marshal(out.Submissions)
 	out.Version = fmt.Sprintf("%x", sha256.Sum256(append([]byte(version), b...)))
 	return
+}
+
+// Site names describe the event's related site, not diver observations. Keep the
+// immutable source payloads intact, but use the current site in review/results.
+func eventSiteFields(fields []service.MergeField, event service.ReefDataEvent) []service.MergeField {
+	names := map[string]string{"/event/site_name_zh": event.SiteName, "/event/site_name_en__lookup": event.SiteEnglish}
+	for i := range fields {
+		if name, ok := names[fields[i].Path]; ok {
+			fields[i].Conflict = false
+			for j := range fields[i].Choices {
+				fields[i].Choices[j].Value = name
+			}
+			delete(names, fields[i].Path)
+		}
+	}
+	// Sources may omit both lookup names altogether.
+	for _, path := range []string{"/event/site_name_zh", "/event/site_name_en__lookup"} {
+		if name, ok := names[path]; ok {
+			fields = append(fields, service.MergeField{Path: path, Choices: []service.MergeChoice{{SubmissionID: 0, Value: name}}})
+		}
+	}
+	return fields
 }

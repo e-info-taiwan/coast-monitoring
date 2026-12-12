@@ -1,5 +1,5 @@
 const esc = value => String(value ?? "").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const immutable = new Set(['format','site_id','survey_date','method','segment','position_m','substrate_layer','taxon_group','taxon_name_en__lookup','taxon_size_class__lookup','impact_group','impact_name_en__lookup','impact_value_type','substrate_code','is_bleached','source_unit','raw_input_code','bleaching_mode'])
+const immutable = new Set(['format','site_name_zh','site_name_en__lookup','site_id','survey_date','method','segment','position_m','substrate_layer','taxon_group','taxon_name_en__lookup','taxon_size_class__lookup','impact_group','impact_name_en__lookup','impact_value_type','substrate_code','is_bleached','source_unit','raw_input_code','bleaching_mode'])
 const choices={health_status:[['','未核對'],['bleached','白化'],['not_bleached','無白化']],record_status:[['recorded','已記錄'],['not_recorded','未記錄（NA）']],fish_size_mode:[['','未指定'],['split','依體長分組'],['combined','合併體長']],fish_length_mode:[['','未指定'],['split','依體長分組'],['combined','合併體長']],coral_morphology:[['','未指定'],['general','不分類型態'],['classified','分類型態']]}
 export function renderSubmissionEditor(host,review,source,pathLabel,apiFetch,onSaved){
  const fields=review.fields.filter(f=>f.choices.some(c=>c.submission_id===source.id))
