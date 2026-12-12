@@ -88,3 +88,13 @@ test('another tab deleting the active record prevents later auto-save from resur
   }finally{f.w.close()}
  }
 })
+
+test('another diver can explicitly keep an independent local record for the same event',()=>{
+ const f=setup();try{
+  f.run(`const source=records[0];state=Object.assign(fresh({...source.meta}),{methods:['line'],activity:{id:1,site_ids:[1],start_date:'2026-11-06',end_date:'2026-11-06'},activityCode:'CODE'});step=1;render();metaErrors=()=>[];go(2)`)
+  assert.ok(f.w.document.querySelector('[data-action="duplicate-independent"]'))
+  f.w.document.querySelector('[data-action="duplicate-independent"]').click()
+  assert.equal(f.run('step'),2);assert.notEqual(f.run('state.id'),'draft-a')
+  assert.ok(f.stored().some(r=>r.id==='draft-a'));assert.equal(f.run('state.independentEventKey'),f.run('eventKey()'))
+ }finally{f.w.close()}
+})

@@ -188,7 +188,7 @@ func TestReefDataConfirmedPackage(t *testing.T) {
 	t.Logf("verified 726 events: transects,points,bleaching,belt,impacts,participants=%v", got)
 }
 
-func TestReefDataSubmitSurvey(t *testing.T) {
+func TestReefDataMaterializeSurvey(t *testing.T) {
 	dsn := os.Getenv("REEF_DATA_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set REEF_DATA_TEST_DATABASE_URL to a migrated local PostgreSQL database")
@@ -238,14 +238,14 @@ func TestReefDataSubmitSurvey(t *testing.T) {
 			incomplete.BeltObservations = append(incomplete.BeltObservations, o)
 		}
 	}
-	if _, err := repo.SubmitSurvey(ctx, incomplete, nil); !errors.Is(err, service.ErrValidation) {
+	if _, err := repo.materializeSurvey(ctx, incomplete, nil, 0); !errors.Is(err, service.ErrValidation) {
 		t.Fatalf("omitted species accepted: %v", err)
 	}
 	var leaked int
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1`, siteID).Scan(&leaked); err != nil || leaked != 0 {
 		t.Fatalf("rejected submission leaked event: %d %v", leaked, err)
 	}
-	res, err := repo.SubmitSurvey(ctx, sub, nil)
+	res, err := repo.materializeSurvey(ctx, sub, nil, 0)
 	if err != nil {
 		t.Fatalf("SubmitSurvey error: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestReefDataSubmitSurvey(t *testing.T) {
 	if res.ReviewStatus != "draft" {
 		t.Fatal("submission did not remain draft")
 	}
-	if _, err = repo.SubmitSurvey(ctx, sub, nil); !errors.Is(err, service.ErrConflict) {
+	if _, err = repo.materializeSurvey(ctx, sub, nil, 0); !errors.Is(err, service.ErrConflict) {
 		t.Fatalf("duplicate=%v", err)
 	}
 	var count, status string
@@ -294,6 +294,7 @@ func TestReefDataSubmitSurvey(t *testing.T) {
 	if err = upsertBeltObservation(ctx, tx, beltID, taxonID, 4, 0, "recorded"); err != nil {
 		t.Fatal(err)
 	}
+	mergeAndConfirmFixture(t, ctx, repo, res.EventDBID)
 	if err = repo.SetPublication(ctx, res.EventDBID, "published", actor); err != nil {
 		t.Fatalf("complete explicit NA/0 rejected: %v", err)
 	}
@@ -313,6 +314,9 @@ func TestReefDataSubmitSurvey(t *testing.T) {
 	}
 	if !foundDensity {
 		t.Fatal("no explicit density rows")
+	}
+	if err = tx.QueryRow(ctx, `SELECT id FROM transect WHERE event_id=$1 AND method='belt_fish'`, res.EventID).Scan(&beltID); err != nil {
+		t.Fatal(err)
 	}
 	if err = upsertBeltObservation(ctx, tx, beltID, taxonID, 2, 7, "recorded"); err != nil {
 		t.Fatal(err)

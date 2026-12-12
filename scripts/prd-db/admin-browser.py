@@ -46,6 +46,7 @@ def seed():
           AS v(segment,position_m,code,mark) WHERE t.event_id='browser-other';
         INSERT INTO diver(name_zh,reef_check_code,is_active) VALUES('驗收潛水員','RC-DIVER-TEST',false) RETURNING id AS diver_id \\gset
         INSERT INTO transect_participant(transect_id,diver_id,role) VALUES(:transect_id,:diver_id,'member'),(:transect_id,:diver_id,'team_leader');
+        UPDATE event SET publication_status='published' WHERE event_id IN ('browser-member','browser-other');
     """, text=True, check=True)
 
 

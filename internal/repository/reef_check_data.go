@@ -22,6 +22,7 @@ type ReefDataRepository struct{ db DBTX }
 func NewReefDataRepository(db DBTX) ReefDataRepository { return ReefDataRepository{db: db} }
 
 const reefEventSelect = `SELECT jsonb_build_object(
+ 'review_status',e.review_status,'merged_by',e.merged_by,'merged_at',e.merged_at,'confirmed_by',e.confirmed_by,'confirmed_at',e.confirmed_at,'submission_count',(SELECT count(*) FROM event_submission x WHERE x.event_id=e.id),
  'entry_metadata',(SELECT to_jsonb(m) FROM reef_check_entry_metadata m WHERE m.event_id=e.id),
  'activity_name',(SELECT c.data->>'title' FROM public_content c WHERE c.id=e.activity_id),
  'missing_reason',e.missing_reason,'publication_status',e.publication_status,'id',e.id,'event_id',e.event_id,'survey_id',s.id,'survey_date',e.survey_date::text,
@@ -1282,7 +1283,7 @@ func (r ReefDataRepository) Config(ctx context.Context) (service.ReefCheckConfig
 	}, nil
 }
 
-func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCheckSurveySubmission, actor *policy.User) (service.ReefCheckSubmissionResult, error) {
+func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.ReefCheckSurveySubmission, actor *policy.User, targetID int) (service.ReefCheckSubmissionResult, error) {
 	if err := sub.Validate(); err != nil {
 		return service.ReefCheckSubmissionResult{}, err
 	}
@@ -1297,7 +1298,11 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		exec = tx
 	}
 
-	activity, err := (ReefDataRepository{db: exec}).checkActivityScope(ctx, sub)
+	var activity *service.ReefCheckActivity
+	var err error
+	if targetID == 0 {
+		activity, err = (ReefDataRepository{db: exec}).checkActivityScope(ctx, sub)
+	}
 	if err != nil {
 		return service.ReefCheckSubmissionResult{}, err
 	}
@@ -1376,7 +1381,7 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		return service.ReefCheckSubmissionResult{}, translateError(err)
 	}
 
-	if eventDBID != 0 {
+	if eventDBID != 0 && eventDBID != targetID {
 		return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 此氣瓶已存在 (%s)，請開啟原紀錄或核對日期、時間與深度", service.ErrConflict, finalEventID)
 	}
 
@@ -1421,7 +1426,7 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			return service.ReefCheckSubmissionResult{}, translateError(err)
 		}
 		m := sub.EntryMetadata
-		_, err = exec.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,entry_config_id,weather,air_temperature_c,latitude,longitude) VALUES($1,$2,NULLIF($3,''),$4,$5,$6)`, eventDBID, activity.ID, m.Weather, m.AirTemperature, m.Latitude, m.Longitude)
+		_, err = exec.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,entry_config_id,weather,air_temperature_c,latitude,longitude) VALUES($1,$2,NULLIF($3,''),$4,$5,$6) ON CONFLICT(event_id) DO UPDATE SET weather=EXCLUDED.weather,air_temperature_c=EXCLUDED.air_temperature_c,latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude`, eventDBID, activity.ID, m.Weather, m.AirTemperature, m.Latitude, m.Longitude)
 		if err != nil {
 			return service.ReefCheckSubmissionResult{}, translateError(err)
 		}

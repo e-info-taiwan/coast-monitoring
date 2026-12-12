@@ -105,6 +105,27 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("complete browser board rejected: %v", err)
 	}
+	linked := sub
+	linked.EventDBID = &res.EventDBID
+	linked.Event.EventTime = "09:40"
+	linkedResult, linkErr := repo.SubmitSurvey(ctx, linked, nil)
+	if linkErr != nil || linkedResult.EventDBID != res.EventDBID {
+		t.Fatalf("explicit same-event submission: %+v %v", linkedResult, linkErr)
+	}
+	review, reviewErr := repo.MergeReview(ctx, res.EventDBID)
+	if reviewErr != nil {
+		t.Fatal(reviewErr)
+	}
+	foundTimeConflict := false
+	for _, f := range review.Fields {
+		if f.Path == "/event/event_time" && f.Conflict {
+			foundTimeConflict = true
+		}
+	}
+	if !foundTimeConflict {
+		t.Fatal("explicit linked time difference was not reviewable")
+	}
+	mergeAndConfirmFixture(t, ctx, repo, res.EventDBID)
 	var belts, impacts, extra int
 	if err = tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM belt_observation b JOIN transect t ON t.id=b.transect_id WHERE t.event_id=$1),(SELECT count(*) FROM impact_observation o JOIN transect t ON t.id=o.transect_id WHERE t.event_id=$1),(SELECT count(*) FROM belt_observation b JOIN transect t ON t.id=b.transect_id WHERE t.event_id=$1 AND NOT EXISTS(SELECT 1 FROM reef_entry_required_taxon r WHERE r.taxon_id=b.taxon_id))`, res.EventID).Scan(&belts, &impacts, &extra); err != nil {
 		t.Fatal(err)
@@ -156,7 +177,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 			bad.BeltObservations = append(bad.BeltObservations, b)
 		}
 	}
-	if _, err = repo.SubmitSurvey(ctx, bad, nil); !errors.Is(err, service.ErrValidation) || !strings.Contains(err.Error(), "蝴蝶魚") {
+	if _, err = repo.materializeSurvey(ctx, bad, nil, 0); !errors.Is(err, service.ErrValidation) || !strings.Contains(err.Error(), "蝴蝶魚") {
 		t.Fatalf("missing required row accepted or unlocatable: %v", err)
 	}
 	var count int
@@ -171,7 +192,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 			bad.ImpactObservations = append(bad.ImpactObservations, i)
 		}
 	}
-	if _, err = repo.SubmitSurvey(ctx, bad, nil); !errors.Is(err, service.ErrValidation) || !strings.Contains(err.Error(), "黑帶病") {
+	if _, err = repo.materializeSurvey(ctx, bad, nil, 0); !errors.Is(err, service.ErrValidation) || !strings.Contains(err.Error(), "黑帶病") {
 		t.Fatalf("missing impact row accepted: %v", err)
 	}
 	draft["fishLengthMode"] = json.RawMessage(`"combined"`)
@@ -199,6 +220,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("explicit NA rejected: %v", err)
 	}
+	mergeAndConfirmFixture(t, ctx, repo, unknownRes.EventDBID)
 	var value *int
 	var status string
 	if err = tx.QueryRow(ctx, `SELECT b.count,b.record_status FROM belt_observation b JOIN transect t ON t.id=b.transect_id JOIN taxon x ON x.id=b.taxon_id WHERE t.event_id=$1 AND x.name_en='Butterflyfish' AND COALESCE(x.size_class,'')='' AND b.segment=2`, unknownRes.EventID).Scan(&value, &status); err != nil || value != nil || status != "not_recorded" {

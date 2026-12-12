@@ -71,6 +71,8 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Delete("/observations/{id}", deps.AdminHandlers.DeleteObservation)
 		r.Get("/audit-logs", deps.AdminHandlers.ListAuditLogs)
 		r.Patch("/reef-check-data/events/{id}/publication", deps.PublicHandlers.Publish)
+		r.Get("/reef-check-data/events/{id}/merge", deps.AdminHandlers.EventMerge)
+		r.Post("/reef-check-data/events/{id}/{action:merge|confirm}", deps.AdminHandlers.EventMerge)
 		r.Get("/reef-check-data/events", deps.AdminHandlers.ListReefDataEvents)
 		r.Get("/reef-check-data/reports.xlsx", deps.AdminHandlers.ExportReefReports)
 		r.Get("/reef-check-data/reports.zip", deps.AdminHandlers.ExportReefReports)

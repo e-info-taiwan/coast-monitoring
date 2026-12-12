@@ -154,17 +154,30 @@ func (r ReefDataRepository) SetPublication(ctx context.Context, id int, status s
 		exec = tx
 		defer tx.Rollback(ctx)
 	}
-	var eventID string
-	if err := exec.QueryRow(ctx, `SELECT event_id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&eventID); err != nil {
+	var eventID, previousStatus string
+	if err := exec.QueryRow(ctx, `SELECT event_id,publication_status FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&eventID, &previousStatus); err != nil {
 		return translateError(err)
 	}
 	if status == "published" {
+		var reviewed bool
+		if err := exec.QueryRow(ctx, `SELECT review_status='confirmed' FROM event WHERE id=$1`, id).Scan(&reviewed); err != nil {
+			return err
+		}
+		if !reviewed {
+			return fmt.Errorf("%w: 需要另一位管理員確認合併結果後才能發布", service.ErrValidation)
+		}
 		if _, err := exec.Exec(ctx, `SELECT id FROM transect WHERE event_id=$1 ORDER BY id FOR UPDATE`, eventID); err != nil {
 			return err
 		}
 		if err := validateStoredEvent(ctx, exec, eventID); err != nil {
 			return err
 		}
+	}
+	if status == previousStatus {
+		if ownTx != nil {
+			return ownTx.Commit(ctx)
+		}
+		return nil
 	}
 	tag, err := exec.Exec(ctx, `WITH previous AS (SELECT id,event_id,publication_status FROM event WHERE id=$1 FOR UPDATE), changed AS (UPDATE event e SET publication_status=$2,updated_at=now() FROM previous p WHERE e.id=p.id RETURNING e.id) INSERT INTO reef_publication_audit(event_id,old_status,new_status,actor_id) SELECT p.id,p.publication_status,$2,$3::uuid FROM previous p JOIN changed c ON c.id=p.id`, id, status, actor)
 	if err = requireRowsAffected(tag, err); err != nil {

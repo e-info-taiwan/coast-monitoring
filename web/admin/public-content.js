@@ -1,3 +1,4 @@
+import { mountEventMerge } from "./event-merge.js"
 import { renderPublicationReview } from "./reef-publication-review.js"
 // 公開內容管理：嵌入 /admin/ 單頁後台的模組（與 reef-data.js 相同模式）。
 // 列表在 resource panel 內渲染，編輯與核對使用後台共用的右側 drawer。
@@ -250,10 +251,10 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
       body = table(["日期／時間", "樣點", "深度", "狀態", ""], pageRows.map(c => `
         <tr>
           <td class="pc-nowrap">${esc(c.survey_date)}<small>${!c.event_time || c.event_time === "na" ? "時間未記錄" : esc(String(c.event_time).replaceAll("-", ":"))}</small></td>
-          <td><strong>${esc(c.site_name)}</strong><small>${esc(c.event_id)}</small></td>
+          <td><strong>${esc(c.site_name)}</strong><small>場次 #${esc(c.id)} · ${esc(c.event_id)}</small></td>
           <td class="pc-nowrap">${esc(c.depth_m)} m</td>
-          <td>${statusPill(rowStatus(c))}</td>
-          <td class="pc-actions"><button type="button" class="tiny-button" data-review="${esc(c.id)}">核對與發布</button></td>
+          <td>${statusPill(rowStatus(c))}<small>${esc(({pending:"待合併",merged:"已合併",confirmed:"確定"})[c.review_status]||"")} · ${esc(c.submission_count||0)} 份紀錄</small></td>
+          <td class="pc-actions"><button type="button" class="tiny-button" data-review="${esc(c.id)}">合併、確認與發布</button></td>
         </tr>`))
     } else {
       body = table(["標題", "狀態", "最後更新", ""], pageRows.map(c => `
@@ -515,6 +516,7 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
       subtitle: item.event_id || `場次 #${item.id}`,
       html: `
         <div class="drawer-hero-meta pc-hero">${statusPill(status)}<span class="pill">${esc(item.depth_m)} m</span></div>
+        <section class="pc-form-section" id="pc-event-merge"></section>
         <section class="pc-form-section">
           <header><h3>原始資料與記錄者</h3><p class="meta-line">發布前請先核對原始資料。</p></header>
           <div id="pc-review-detail" class="pc-review-detail"><p class="meta-line" role="status">正在載入核對資料…</p></div>
@@ -529,6 +531,11 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
         </form>`,
       bind(body) {
         body.querySelector("[data-pc-cancel]").onclick = () => drawer.close()
+        mountEventMerge(body.querySelector("#pc-event-merge"), item.id, apiFetch, async () => {
+          drawer.close()
+          await load()
+          openReview(item)
+        })
         const detailEl = body.querySelector("#pc-review-detail")
         Promise.all([apiFetch(`/admin/reef-check-data/events/${item.id}`), apiFetch("/admin/reef-check-data/codes")])
           .then(([detail, codes]) => { detailEl.innerHTML = renderPublicationReview(detail, codes) })

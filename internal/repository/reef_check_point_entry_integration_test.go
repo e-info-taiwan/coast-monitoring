@@ -55,6 +55,7 @@ func TestPointEntryPreservesPublicationAndHistoricalTotals(t *testing.T) {
 	if res.PublicationStatus != "draft" {
 		t.Fatalf("unexpected publication: %+v", res)
 	}
+	mergeAndConfirmFixture(t, ctx, repo, res.EventDBID)
 	var rawRows int
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM substrate_bleaching b JOIN transect t ON t.id=b.transect_id WHERE t.event_id=$1`, res.EventID).Scan(&rawRows); err != nil || rawRows != 0 {
 		t.Fatalf("manual totals were synthesized: %d %v", rawRows, err)

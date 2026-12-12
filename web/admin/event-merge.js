@@ -1,0 +1,55 @@
+const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
+const labels = {pending:"待合併",merged:"已合併",confirmed:"確定"}
+const fields = {event:"場次",entry_metadata:"環境資訊",event_time:"場次時間",survey_date:"調查日期",depth_m:"深度",latitude:"緯度",longitude:"經度",cwa_station_id:"氣象署測站",weather:"天氣",air_temperature_c:"氣溫",transects:"調查方法",substrate_points:"底質測點",substrate_bleaching:"白化",belt_observations:"物種觀測",impact_observations:"環境衝擊",mud_audit:"泥下紀錄",count:"數量",raw_value:"觀測值",substrate_code:"底質代碼",health_status:"健康狀態",record_status:"記錄狀態",recorders:"記錄者",water_temp_c:"水溫",comments:"備註"}
+const pathLabel = path => {
+ const parts=path.split("/").filter(Boolean).map(p=>p.replaceAll("~1","/").replaceAll("~0","~"))
+ const names={line:"底質",belt_fish:"魚類",belt_invert:"無脊椎",fish:"魚類",invert:"無脊椎",rare:"罕見生物",surface:"表層",down:"泥下",trash:"垃圾",coral_damage:"珊瑚損害",bleaching:"白化",disease:"疾病"}
+ return parts.map((p,i)=>{
+  if(!p.startsWith("["))return fields[p]||p
+  try{const key=JSON.parse(p);const kind=parts[i-1]
+   if(kind==="transects")return names[key[0]]||key[0]
+   if(kind==="substrate_points")return `第 ${key[0]} 樣區 · ${key[1]} m · ${names[key[2]]||key[2]}`
+   if(kind==="mud_audit")return `第 ${key[0]} 樣區 · ${key[1]} m`
+   if(kind==="substrate_bleaching")return `第 ${key[0]} 樣區 · ${key[1]}`
+   return [...key.slice(0,-1).filter(v=>v!==""&&v!==null&&v!=="count"&&v!=="percent").map(v=>names[v]||v),`第 ${key.at(-1)} 樣區`].join(" · ")
+  }catch{return p}
+ }).join(" / ")
+}
+function manualValue(field,text) {
+ if(text.trim()==="")return null
+ const example=field.choices.map(c=>c.value).find(v=>v!==null)
+ if(typeof example==="number" || /\/(count|raw_value|water_temp_c|latitude|longitude|air_temperature_c|visibility_m|visibility_min_m|visibility_max_m|bleached_points)$/.test(field.path)){const v=Number(text);if(!Number.isFinite(v))throw Error("數字無效");return v}
+ if(typeof example==="boolean"){if(["是","true"].includes(text.trim()))return true;if(["否","false"].includes(text.trim()))return false;throw Error("請填是或否")}
+ return text
+}
+const valueLabel = v => v === null ? "未記錄" : typeof v === "string" ? (v || "空白") : JSON.stringify(v)
+
+export async function mountEventMerge(root, eventID, apiFetch, onChanged) {
+ root.innerHTML = '<p role="status">正在載入多人紀錄…</p>'
+ try {
+  const review = await apiFetch(`/admin/reef-check-data/events/${eventID}/merge`)
+  const e=review.event
+  const contributors = new Map([[0,"場次共用資訊"],...review.submissions.map(s => [s.id, `#${s.id} ${(s.recorder_names||[]).join("、") || s.submitted_by || "活動代碼填報者"}`])])
+  const conflicts=review.fields.filter(f=>f.conflict&&!f.path.endsWith("/recorders"))
+  root.innerHTML=`<header><h3>多人紀錄合併與確認</h3><p>審核狀態：<strong>${escape(labels[e.review_status]||e.review_status)}</strong> · ${review.submissions.length} 份紀錄 · ${conflicts.length} 個差異</p></header>
+   <dl><dt>場次 #${escape(e.id)}</dt><dd>${escape(e.site_name)} · ${escape(e.survey_date)} ${escape(e.event_time)} · ${escape(e.depth_m)} m</dd><dt>合併者／時間</dt><dd>${escape(review.merger_name||e.merged_by||"尚未合併")} ${escape(e.merged_at||"")}</dd><dt>確認者／時間</dt><dd>${escape(review.confirmer_name||e.confirmed_by||"尚未確認")} ${escape(e.confirmed_at||"")}</dd></dl>
+   <details><summary>查看 ${review.submissions.length} 份原始紀錄</summary>${review.submissions.map(s=>`<details><summary>${escape(contributors.get(s.id))} · ${escape(s.created_at)}</summary><pre style="white-space:pre-wrap;max-height:24rem;overflow:auto">${review.fields.flatMap(f=>f.choices.filter(c=>c.submission_id===s.id).map(c=>`${escape(pathLabel(f.path))}：${escape(valueLabel(c.value))}`)).join("<br>")}</pre></details>`).join("")}</details>
+   <details><summary>合併與確認歷程</summary>${(review.history||[]).map(h=>`<p>${escape(h.action==="merge"?"合併":"確認")} · ${escape(h.actor_name)} · ${escape(h.created_at)} · 來源紀錄：${escape((h.submission_ids||[]).join("、"))}</p>${Object.entries(h.resolutions||{}).map(([p,v])=>`<p>${escape(pathLabel(p))} → ${escape(valueLabel(v))}</p>`).join("")}`).join("")||"尚無審核紀錄"}</details>
+   <p>不同項目自動整合；記錄者姓名合併保留。相同項目數值不同時，請逐項決定採用結果。空白、未記錄與 0 視為不同值。</p>
+   <form data-merge-form>
+    <div style="overflow:auto"><table class="data-table"><thead><tr><th>差異欄位</th><th>各份紀錄</th><th>採用結果</th></tr></thead><tbody>${conflicts.map((f,i)=>`<tr><td>${escape(pathLabel(f.path))}</td><td>${f.choices.map(c=>`<p><strong>${escape(contributors.get(c.submission_id))}</strong>：${escape(valueLabel(c.value))}</p>`).join("")}</td><td><select aria-label="${escape(pathLabel(f.path))} 採用結果" data-choice="${i}" required><option value="">請選擇</option>${f.choices.map((c,j)=>`<option value="${j}">${c.submission_id===0?"採用場次共用資訊":"採用 #"+c.submission_id}：${escape(valueLabel(c.value))}</option>`).join("")}<option value="custom">人工修正</option></select><textarea data-custom="${i}" aria-label="人工修正 ${escape(pathLabel(f.path))}" placeholder='輸入修正值；留空表示未記錄' hidden></textarea></td></tr>`).join("")}</tbody></table></div>
+    ${!conflicts.length?'<p>目前沒有需要人工處理的差異。</p>':""}
+    <details><summary>查看所有自動整合欄位</summary><table class="data-table"><tbody>${review.fields.filter(f=>!f.conflict).map(f=>`<tr><td>${escape(pathLabel(f.path))}</td><td>${escape(valueLabel(f.choices[0].value))}</td></tr>`).join("")}</tbody></table></details>
+    <p data-merge-error role="alert" class="pc-form-error" hidden></p>
+    <button type="submit" class="primary-button" ${!review.submissions.length?'disabled':""}>${e.review_status==="pending"?"儲存合併結果":"重新合併（需要重新確認）"}</button>
+    ${e.review_status==="merged"?'<button type="button" class="primary-button" data-confirm-merge>確認合併結果</button><p>須由另一位管理員確認；合併者無法自行確認。請同時核對下方正式觀測資料。</p>':""}
+   </form>`
+  root.querySelectorAll("[data-choice]").forEach(select=>select.onchange=()=>{const input=root.querySelector(`[data-custom="${select.dataset.choice}"]`);input.hidden=select.value!=="custom";input.required=false})
+  const latest=(review.history||[]).find(h=>h.action==="merge")
+  if(latest && e.review_status!=="pending")conflicts.forEach((f,i)=>{if(!Object.hasOwn(latest.resolutions||{},f.path))return;const value=latest.resolutions[f.path];const index=f.choices.findIndex(c=>JSON.stringify(c.value)===JSON.stringify(value));const select=root.querySelector(`[data-choice="${i}"]`);select.value=index<0?"custom":String(index);select.onchange();if(index<0)root.querySelector(`[data-custom="${i}"]`).value=value===null?"":String(value)})
+  const form=root.querySelector("[data-merge-form]")
+  async function save(action,body){const buttons=[...form.querySelectorAll("button")];const disabled=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);const error=root.querySelector("[data-merge-error]");error.hidden=true;try{await apiFetch(`/admin/reef-check-data/events/${eventID}/${action}`,{method:"POST",body});await onChanged()}catch(e){error.textContent=e.message||"儲存失敗，請重新載入後再試。";error.hidden=false;buttons.forEach((b,i)=>b.disabled=disabled[i])}}
+  form.onsubmit=async ev=>{ev.preventDefault();const resolutions={};try{conflicts.forEach((f,i)=>{const selected=root.querySelector(`[data-choice="${i}"]`).value;resolutions[f.path]=selected==="custom"?manualValue(f,root.querySelector(`[data-custom="${i}"]`).value):f.choices[Number(selected)].value})}catch{const error=root.querySelector("[data-merge-error]");error.textContent="請檢查人工修正值：數值欄位需填數字；是非欄位請填「是」或「否」。";error.hidden=false;return}await save("merge",{version:review.version,resolutions})}
+  const confirm=root.querySelector("[data-confirm-merge]");if(confirm){confirm.disabled=!review.can_confirm;confirm.onclick=()=>save("confirm",{version:review.version})}
+ }catch(error){root.innerHTML=`<p class="pc-form-error" role="alert">${escape(error.message)}</p>`}
+}

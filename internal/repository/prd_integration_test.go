@@ -92,6 +92,7 @@ func TestPRDSummariesAndPublication(t *testing.T) {
 	var line2 int
 	scan(`INSERT INTO transect(event_id,method) VALUES('prd-fixture-2','line') RETURNING id`, &line2)
 	exec(`INSERT INTO substrate_point(transect_id,segment,position_m,substrate_code) VALUES($1,1,0,'NA')`, line2)
+	exec(`UPDATE event SET publication_status='published' WHERE survey_id=$1`, survey)
 	rows, err = repo.PublicSeries(ctx, site, f)
 	if err != nil {
 		t.Fatal(err)

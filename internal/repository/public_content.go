@@ -82,6 +82,7 @@ func (r ReefDataRepository) PublicAudit(ctx context.Context) ([]json.RawMessage,
 	rows, err := r.db.Query(ctx, `SELECT jsonb_build_object('id',id,'kind',kind,'created_at',created_at,'details',details) FROM (
  SELECT id,'內容異動'::text AS kind,created_at,jsonb_build_object('content_id',content_id,'actor_id',actor_id,'before',before_data,'after',after_data) AS details FROM public_content_audit
  UNION ALL SELECT id,'調查發布',created_at,jsonb_build_object('event_id',event_id,'actor_id',actor_id,'before',old_status,'after',new_status) FROM reef_publication_audit
+ UNION ALL SELECT id,'調查合併審核',created_at,jsonb_build_object('event_id',event_id,'actor_id',actor_id,'action',action,'submission_ids',submission_ids,'resolutions',resolutions) FROM event_merge_audit
  UNION ALL SELECT id,'樣點顯示異動',occurred_at,jsonb_build_object('entity',entity,'entity_id',entity_id,'actor_id',actor_id,'before',before_data,'after',after_data) FROM reef_site_display_audit
  UNION ALL SELECT id,'活動填報設定',occurred_at,jsonb_build_object('activity_config_id',activity_id,'action',action,'actor_id',actor_id,'before',before_data,'after',after_data) FROM reef_check_activity_audit
  UNION ALL SELECT id,'遷移待對帳',created_at,jsonb_build_object('kind',kind,'source_id',source_id,'target_id',target_id,'reason',reason,'resolved_at',resolved_at) FROM reef_prd_migration_review

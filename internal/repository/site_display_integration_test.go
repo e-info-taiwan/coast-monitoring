@@ -111,6 +111,8 @@ func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
 	must(tx.QueryRow(ctx, `INSERT INTO transect(event_id,method) VALUES('shared-A','line') RETURNING id`).Scan(&transect))
 	_, err = tx.Exec(ctx, `INSERT INTO substrate_point(transect_id,segment,position_m,substrate_code) VALUES($1,1,0,'HC')`, transect)
 	must(err)
+	_, err = tx.Exec(ctx, `UPDATE event SET publication_status='published' WHERE event_id='shared-A'`)
+	must(err)
 	_, err = repo.SaveChartSetting(ctx, service.ChartSetting{SiteID: ids[0], ChartKey: "live_coral_history", Visible: &hidden, Status: "published"}, actor)
 	must(err)
 	f, _ := service.ParsePublicReefFilter(nil)

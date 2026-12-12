@@ -19,6 +19,12 @@ type ReefEventDiver struct {
 }
 
 type ReefDataEvent struct {
+	ReviewStatus          string                  `json:"review_status"`
+	MergedBy              *uuid.UUID              `json:"merged_by"`
+	MergedAt              *time.Time              `json:"merged_at"`
+	ConfirmedBy           *uuid.UUID              `json:"confirmed_by"`
+	ConfirmedAt           *time.Time              `json:"confirmed_at"`
+	SubmissionCount       int                     `json:"submission_count"`
 	Divers                []ReefEventDiver        `json:"divers,omitempty"`
 	ActivityID            *int                    `json:"activity_id"`
 	TemperatureSource     *string                 `json:"sea_temp_source"`
@@ -396,6 +402,7 @@ type ReefCheckMudAuditInput struct {
 }
 
 type ReefCheckSurveySubmission struct {
+	EventDBID          *int                              `json:"event_db_id,omitempty"`
 	ActivityCode       string                            `json:"activity_code"`
 	EntryMetadata      ReefCheckEntryMetadata            `json:"entry_metadata"`
 	RKCNote            string                            `json:"rkc_bleaching_note"`
@@ -546,6 +553,7 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 }
 
 type ReefCheckSubmissionResult struct {
+	SubmissionID      int64    `json:"submission_id,omitempty"`
 	PublicationStatus string   `json:"publication_status,omitempty"`
 	Status            string   `json:"status"`
 	ReceiptID         string   `json:"receipt_id"`

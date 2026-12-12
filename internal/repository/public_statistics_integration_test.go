@@ -53,6 +53,7 @@ func TestScopedPublicStatisticsContract(t *testing.T) {
 	var line2 int
 	scan(`INSERT INTO transect(event_id,method) VALUES('stats-afternoon','line') RETURNING id`, &line2)
 	exec(`INSERT INTO substrate_point(transect_id,segment,position_m,substrate_code) VALUES($1,1,0,'NA')`, line2)
+	exec(`UPDATE event SET publication_status='published' WHERE survey_id=$1`, survey)
 	repo := NewReefDataRepository(tx)
 	query := func(q string) []service.PublicReefSeries {
 		t.Helper()
@@ -141,6 +142,11 @@ func TestScopedPublicStatisticsContract(t *testing.T) {
 		t.Fatal("request time used as update time")
 	}
 	exec(`UPDATE belt_observation SET count=8 WHERE transect_id=$1 AND segment=4`, belt)
+	if len(query("charts=taxa")) != 0 {
+		t.Fatal("edited observations remained public before renewed review")
+	}
+	// Restore publication only to inspect the summary fixture after the invalidation check.
+	exec(`UPDATE event SET publication_status='published' WHERE event_id='stats-morning'`)
 	changed := query("charts=taxa")[0]
 	if changed.UpdatedAt == stamp || *changed.Total != 10 {
 		t.Fatalf("raw edit not reflected: %+v", changed)
