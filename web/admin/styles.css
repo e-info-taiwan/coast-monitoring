@@ -3624,3 +3624,10 @@ body.no-scroll {
 .pr-meta dd { margin: 4px 0; overflow-wrap: anywhere; }
 .pr-meta dt { color: #61716e; }
 .pr-transect { border-top: 1px solid #c6d4d1; margin-top: 20px; padding-top: 12px; }
+
+/* Submitted revisions are edited independently from the public observation tables. */
+.submission-edit-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;max-height:60vh;overflow:auto;padding:12px 0;}
+.submission-edit-fields label {display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere;}
+.submission-edit-fields input,.submission-edit-fields select {width:100%;min-width:0;box-sizing:border-box;}
+.submission-candidate-table {max-height:60vh;overflow:auto;}
+.pc-public-version-notice {padding:12px;border-left:3px solid var(--accent,#197562);background:#edf7f3;}

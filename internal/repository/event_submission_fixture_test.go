@@ -41,4 +41,5 @@ func mergeAndConfirmFixture(t *testing.T, ctx context.Context, repo ReefDataRepo
 	review, err = repo.MergeReview(ctx, id)
 	must(err)
 	must(repo.ConfirmEvent(ctx, id, review.Version, confirmer))
+	must(repo.SetPublication(ctx, id, "published", merger.ID.String()))
 }

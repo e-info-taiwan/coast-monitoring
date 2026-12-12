@@ -108,12 +108,118 @@ func TestEventSubmissionMergeConfirmationPostgres(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("audit count=%d", count)
 	}
-	// Editing official observations revokes confirmation and public visibility.
+	var originalTransect int
+	must(tx.QueryRow(ctx, `SELECT id FROM transect WHERE event_id=$1 AND method='line'`, first.EventID).Scan(&originalTransect))
+	_, err = tx.Exec(ctx, `INSERT INTO incidental_sighting(transect_id,observation_scope,count,raw_text,source_file,source_sheet,source_cell) VALUES($1,'event',1,'原附帶目擊紀錄','fixture.xlsx','sheet','A1')`, originalTransect)
+	must(err)
+	_, err = tx.Exec(ctx, `UPDATE substrate_point SET substrate_code='OT',raw_input_code='0' WHERE transect_id=$1 AND position_m=0`, originalTransect)
+	must(err)
+	_, err = tx.Exec(ctx, `UPDATE transect_participant p SET user_id=$2 FROM transect t WHERE p.transect_id=t.id AND t.event_id=$1`, first.EventID, other.ID)
+	must(err)
+	_, err = tx.Exec(ctx, `UPDATE transect SET water_temp_c=25 WHERE event_id=$1`, first.EventID)
+	must(err)
+	_, err = tx.Exec(ctx, `UPDATE event SET sea_temp_c=25,sea_temp_source='automatic',sea_temp_observed_at='2026-12-19T08:00:00+08:00',sea_temp_fetched_at='2026-12-19T08:05:00+08:00' WHERE id=$1`, first.EventDBID)
+	must(err)
+
+	// A published record remains byte-for-byte stable through edits, merge and confirmation.
+	filter, _ := service.ParsePublicReefFilter(nil)
+	publicSnapshot := func() string {
+		t.Helper()
+		series, e := repo.PublicSeries(ctx, site, filter)
+		must(e)
+		b, _ := json.Marshal(series)
+		return string(b)
+	}
+	before := publicSnapshot()
+	review, err = repo.MergeReview(ctx, first.EventDBID)
+	must(err)
+	sid, err := repo.StartEventEdit(ctx, first.EventDBID, review.Version, admin)
+	must(err)
+	if publicSnapshot() != before {
+		t.Fatal("starting a draft changed the published version")
+	}
+	review, err = repo.MergeReview(ctx, first.EventDBID)
+	must(err)
+	var editPath string
+	for _, f := range review.Fields {
+		if strings.HasSuffix(f.Path, "/count") {
+			editPath = f.Path
+			break
+		}
+	}
+	if editPath == "" {
+		t.Fatal("published observations were not copied into the editable submission")
+	}
+	stale := review.Version
+	must(repo.EditEventSubmission(ctx, first.EventDBID, sid, service.EventSubmissionEdit{Version: review.Version, Resolutions: map[string]json.RawMessage{editPath: json.RawMessage(`7`)}}, admin))
+	if publicSnapshot() != before {
+		t.Fatal("saving a draft changed the published version")
+	}
+	if err = repo.EditEventSubmission(ctx, first.EventDBID, sid, service.EventSubmissionEdit{Version: stale}, admin); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("stale draft edit accepted: %v", err)
+	}
+	review, err = repo.MergeReview(ctx, first.EventDBID)
+	must(err)
+	if len(review.Submissions) != 1 || review.Submissions[0].ID == sid {
+		t.Fatal("original submission was overwritten or superseded source remained active")
+	}
+	must(repo.MergeEvent(ctx, first.EventDBID, service.EventMergeInput{Version: review.Version}, admin))
+	if publicSnapshot() != before {
+		t.Fatal("merging changed the published version")
+	}
+	review, err = repo.MergeReview(ctx, first.EventDBID)
+	must(err)
+	if err = repo.ConfirmEvent(ctx, first.EventDBID, review.Version, admin); !errors.Is(err, service.ErrValidation) {
+		t.Fatal("editor/merger approved their own update")
+	}
+	must(repo.ConfirmEvent(ctx, first.EventDBID, review.Version, other))
+	if publicSnapshot() != before {
+		t.Fatal("confirmation changed the published version before publication")
+	}
+	must(repo.SetPublication(ctx, first.EventDBID, "published", admin.ID.String()))
+	must(tx.QueryRow(ctx, `SELECT count(*) FROM incidental_sighting x JOIN transect t ON t.id=x.transect_id WHERE t.event_id=$1 AND x.raw_text='原附帶目擊紀錄'`, first.EventID).Scan(&count))
+	if count != 1 {
+		t.Fatal("incidental sighting lost on republish")
+	}
+	var preserved bool
+	must(tx.QueryRow(ctx, `SELECT sea_temp_source='automatic' AND sea_temp_observed_at='2026-12-19T08:00:00+08:00'::timestamptz FROM event WHERE id=$1`, first.EventDBID).Scan(&preserved))
+	if !preserved {
+		t.Fatal("unchanged automatic temperature lost its provenance")
+	}
+	must(tx.QueryRow(ctx, `SELECT bool_and(p.user_id=$2) FROM transect_participant p JOIN transect t ON t.id=p.transect_id WHERE t.event_id=$1`, first.EventID, other.ID).Scan(&preserved))
+	if !preserved {
+		t.Fatal("reviewer replaced original observer identity")
+	}
+	must(tx.QueryRow(ctx, `SELECT p.raw_input_code='0' FROM substrate_point p JOIN transect t ON t.id=p.transect_id WHERE t.event_id=$1 AND p.position_m=0`, first.EventID).Scan(&preserved))
+	if !preserved {
+		t.Fatal("original numeric token was rewritten")
+	}
+
+	if publicSnapshot() == before {
+		t.Fatal("republishing did not switch to the confirmed data")
+	}
+	review, err = repo.MergeReview(ctx, first.EventDBID)
+	must(err)
+	if len(review.Submissions) != 0 || review.Event.SubmissionGeneration != 3 {
+		t.Fatal("published sources leaked into the next review generation")
+	}
+	if err = repo.SetReviewedPublication(ctx, first.EventDBID, "published", admin.ID.String(), stale); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("stale publication accepted: %v", err)
+	}
+
+	// Old direct-edit APIs cannot mutate a published observation.
+	var officialTransect int
+	must(tx.QueryRow(ctx, `SELECT id FROM transect WHERE event_id=$1 LIMIT 1`, first.EventID).Scan(&officialTransect))
+	if _, e := repo.Update(ctx, officialTransect, service.ReefDataUpdate{}); !errors.Is(e, service.ErrConflict) {
+		t.Fatalf("direct public edit allowed: %v", e)
+	}
+
+	// Out-of-band official changes revoke review; normal API edits above are blocked.
 	_, err = tx.Exec(ctx, `UPDATE transect SET comments='changed after approval' WHERE event_id=$1`, first.EventID)
 	must(err)
 	review, err = repo.MergeReview(ctx, first.EventDBID)
 	must(err)
-	if review.Event.ReviewStatus != "pending" || review.Event.ConfirmedBy != nil || review.Event.MergedBy != nil || review.Event.PublicationStatus != "draft" {
+	if review.Event.ReviewStatus != "pending" || review.Event.ConfirmedBy != nil || review.Event.MergedBy != nil || review.Event.PublicationStatus != "published" {
 		t.Fatal("official edit did not invalidate approval")
 	}
 	// A new contributor also invalidates a previous merge and its optimistic version.

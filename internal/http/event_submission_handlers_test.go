@@ -89,3 +89,78 @@ func TestMergeRoutesRequireAuthentication(t *testing.T) {
 		}
 	}
 }
+
+func (f *mergeHandlerFake) StartEventEdit(_ context.Context, _ int, version string, _ policy.User) (int64, error) {
+	f.action = "edit"
+	f.input.Version = version
+	return 9, nil
+}
+func (f *mergeHandlerFake) EditEventSubmission(_ context.Context, _ int, _ int64, in service.EventSubmissionEdit, _ policy.User) error {
+	f.action = "save-submission"
+	f.input = service.EventMergeInput{Version: in.Version, Resolutions: in.Resolutions}
+	return nil
+}
+func TestSubmissionEditingRequiresAdminAndDispatches(t *testing.T) {
+	for _, method := range []string{"POST", "PATCH"} {
+		for _, role := range []policy.Role{policy.RoleVolunteer, policy.RoleAdmin} {
+			fake := &mergeHandlerFake{}
+			h := &AdminHandlers{ReefData: fake}
+			req := dataHandlerRequest(method, "/", `{"version":"v3","resolutions":{}}`, role)
+			route := chi.NewRouteContext()
+			route.URLParams.Add("id", "7")
+			route.URLParams.Add("submission", "9")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
+			w := httptest.NewRecorder()
+			h.EditEventSubmission(w, req)
+			expected := 403
+			if role == policy.RoleAdmin {
+				expected = 200
+				if method == "POST" {
+					expected = 201
+				}
+			}
+			if w.Code != expected {
+				t.Fatalf("%s %s=%d %s", method, role, w.Code, w.Body)
+			}
+			if role == policy.RoleVolunteer && fake.action != "" {
+				t.Fatal("volunteer wrote an admin draft")
+			}
+			if role == policy.RoleAdmin && fake.input.Version != "v3" {
+				t.Fatal("draft version lost")
+			}
+		}
+	}
+}
+
+type reviewedPublicationFake struct {
+	prdPublicReefFake
+	version string
+}
+
+func (f *reviewedPublicationFake) SetReviewedPublication(_ context.Context, _ int, _ string, _ string, version string) error {
+	f.version = version
+	if version != "review-v3" {
+		return service.ErrConflict
+	}
+	return nil
+}
+func TestPublicationUsesReviewedVersion(t *testing.T) {
+	for _, version := range []string{"", "review-v3"} {
+		fake := &reviewedPublicationFake{}
+		h := &PublicHandlers{Reef: fake}
+		body, _ := json.Marshal(map[string]any{"publication_status": "published", "version": version, "confirm": true})
+		req := dataHandlerRequest("PATCH", "/", string(body), policy.RoleAdmin)
+		route := chi.NewRouteContext()
+		route.URLParams.Add("id", "7")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
+		w := httptest.NewRecorder()
+		h.Publish(w, req)
+		expected := 409
+		if version != "" {
+			expected = 200
+		}
+		if w.Code != expected || fake.version != version {
+			t.Fatalf("version %q status %d body %s", version, w.Code, w.Body)
+		}
+	}
+}

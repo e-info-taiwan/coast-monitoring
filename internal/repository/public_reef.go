@@ -1,11 +1,12 @@
 package repository
 
 import (
+	"coast-monitoring/internal/policy"
 	"coast-monitoring/internal/service"
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jackc/pgx/v5"
+	"github.com/google/uuid"
 	"strings"
 	"time"
 )
@@ -143,50 +144,61 @@ func (r ReefDataRepository) SetPublication(ctx context.Context, id int, status s
 	if status != "draft" && status != "published" && status != "archived" {
 		return fmt.Errorf("%w: 無效發布狀態", service.ErrValidation)
 	}
-	exec := r.db
-	var ownTx pgx.Tx
-	if starter, ok := r.db.(txStarter); ok {
-		tx, err := starter.Begin(ctx)
-		if err != nil {
-			return err
+	return reefTransaction(ctx, r.db, func(db DBTX) error {
+		var key, previous, review string
+		var hasWorking bool
+		if err := db.QueryRow(ctx, `SELECT event_id,publication_status,review_status,EXISTS(SELECT 1 FROM event_working_result w WHERE w.event_id=e.id) FROM event e WHERE id=$1 FOR UPDATE`, id).Scan(&key, &previous, &review, &hasWorking); err != nil {
+			return translateError(err)
 		}
-		ownTx = tx
-		exec = tx
-		defer tx.Rollback(ctx)
-	}
-	var eventID, previousStatus string
-	if err := exec.QueryRow(ctx, `SELECT event_id,publication_status FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&eventID, &previousStatus); err != nil {
-		return translateError(err)
-	}
-	if status == "published" {
-		var reviewed bool
-		if err := exec.QueryRow(ctx, `SELECT review_status='confirmed' FROM event WHERE id=$1`, id).Scan(&reviewed); err != nil {
-			return err
+		if status == previous && !hasWorking {
+			if status == "published" {
+				if review != "confirmed" {
+					return fmt.Errorf("%w: 需要重新確認後才能發布", service.ErrValidation)
+				}
+				return validateStoredEvent(ctx, db, key)
+			}
+			return nil
 		}
-		if !reviewed {
-			return fmt.Errorf("%w: 需要另一位管理員確認合併結果後才能發布", service.ErrValidation)
+		if status == "published" {
+			if review != "confirmed" || !hasWorking {
+				return fmt.Errorf("%w: 需要另一位管理員確認修改內容後才能發布", service.ErrValidation)
+			}
+			var raw []byte
+			var sameBase bool
+			if err := db.QueryRow(ctx, `SELECT w.payload,w.base_updated_at=e.updated_at AND w.generation=e.submission_generation FROM event_working_result w JOIN event e ON e.id=w.event_id WHERE w.event_id=$1`, id).Scan(&raw, &sameBase); err != nil {
+				return translateError(err)
+			}
+			if !sameBase {
+				return fmt.Errorf("%w: 正式資料已變更，請重新合併及確認", service.ErrConflict)
+			}
+			var sub service.ReefCheckSurveySubmission
+			if err := json.Unmarshal(raw, &sub); err != nil {
+				return err
+			}
+			uid, err := uuid.Parse(actor)
+			if err != nil {
+				return service.ErrValidation
+			}
+			if err = applyWorkingPayload(ctx, db, id, sub, policy.User{ID: uid, Role: policy.RoleAdmin, Status: policy.StatusActive}); err != nil {
+				return err
+			}
+			if err = validateStoredEvent(ctx, db, key); err != nil {
+				return err
+			}
+			if _, err = db.Exec(ctx, `UPDATE event SET publication_status='published',submission_generation=submission_generation+1,review_version=review_version+1 WHERE id=$1`, id); err != nil {
+				return err
+			}
+			if _, err = db.Exec(ctx, `DELETE FROM event_working_result WHERE event_id=$1`, id); err != nil {
+				return err
+			}
+		} else {
+			if _, err := db.Exec(ctx, `UPDATE event SET publication_status=$2,review_version=review_version+1 WHERE id=$1`, id, status); err != nil {
+				return err
+			}
 		}
-		if _, err := exec.Exec(ctx, `SELECT id FROM transect WHERE event_id=$1 ORDER BY id FOR UPDATE`, eventID); err != nil {
-			return err
-		}
-		if err := validateStoredEvent(ctx, exec, eventID); err != nil {
-			return err
-		}
-	}
-	if status == previousStatus {
-		if ownTx != nil {
-			return ownTx.Commit(ctx)
-		}
-		return nil
-	}
-	tag, err := exec.Exec(ctx, `WITH previous AS (SELECT id,event_id,publication_status FROM event WHERE id=$1 FOR UPDATE), changed AS (UPDATE event e SET publication_status=$2,updated_at=now() FROM previous p WHERE e.id=p.id RETURNING e.id) INSERT INTO reef_publication_audit(event_id,old_status,new_status,actor_id) SELECT p.id,p.publication_status,$2,$3::uuid FROM previous p JOIN changed c ON c.id=p.id`, id, status, actor)
-	if err = requireRowsAffected(tag, err); err != nil {
+		_, err := db.Exec(ctx, `INSERT INTO reef_publication_audit(event_id,old_status,new_status,actor_id) VALUES($1,$2,$3,$4::uuid)`, id, previous, status, actor)
 		return err
-	}
-	if ownTx != nil {
-		return ownTx.Commit(ctx)
-	}
-	return nil
+	})
 }
 
 func validateStoredEvent(ctx context.Context, db DBTX, eventID string) error {

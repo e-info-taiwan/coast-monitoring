@@ -19,6 +19,8 @@ type ReefEventDiver struct {
 }
 
 type ReefDataEvent struct {
+	SubmissionGeneration  int                     `json:"submission_generation"`
+	HasWorkingResult      bool                    `json:"has_working_result"`
 	ReviewStatus          string                  `json:"review_status"`
 	MergedBy              *uuid.UUID              `json:"merged_by"`
 	MergedAt              *time.Time              `json:"merged_at"`
@@ -334,6 +336,8 @@ type ReefCheckEventInput struct {
 }
 
 type ReefCheckTransectInput struct {
+	RKCNote           *string  `json:"rkc_bleaching_note,omitempty"`
+	OtherDamageNote   *string  `json:"other_damage_note,omitempty"`
 	FishSizeMode      string   `json:"fish_size_mode"`
 	ClassifyHardCoral bool     `json:"classify_hard_coral"`
 	TransectKey       string   `json:"transect_key"`
@@ -353,6 +357,7 @@ type ReefCheckTransectInput struct {
 }
 
 type ReefCheckSubstratePointInput struct {
+	RawInputCode   *string `json:"raw_input_code,omitempty"`
 	TransectKey    string  `json:"transect_key"`
 	Segment        int     `json:"segment"`
 	PositionM      float64 `json:"position_m"`
@@ -384,6 +389,7 @@ type ReefCheckBeltObservationInput struct {
 }
 
 type ReefCheckImpactObservationInput struct {
+	SourceUnit         *string  `json:"source_unit,omitempty"`
 	RecordStatus       string   `json:"record_status"`
 	TransectKey        string   `json:"transect_key"`
 	ImpactGroup        string   `json:"impact_group"`

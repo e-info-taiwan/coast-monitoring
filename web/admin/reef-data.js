@@ -37,7 +37,7 @@ function bindDownloadMenu(panel) {
   })
 }
 
-export function createReefData({ apiFetch, onCount, onManageActivities }) {
+export function createReefData({ apiFetch, onCount, onManageActivities, onReviewEvent }) {
   const s = {
     events: [],
     codes: [],
@@ -51,7 +51,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
     loaded: false,
     detail: null,
     transectID: null,
-    publication_status:"published", activity_id:"", event_ids:"", survey_date:"", depth_m:"",
+    publication_status:"all", review_status:"", activity_id:"", event_ids:"", survey_date:"", depth_m:"",
     year: "",
     site: "",
     method: "",
@@ -159,7 +159,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
     const matchesDiver = event => !diverQuery || (event.divers || []).some(person =>
       (!s.method || person.method === s.method) && person.label.toLowerCase().includes(diverQuery))
     const query = s.search.trim().toLowerCase()
-    const filtered = s.events.filter(e => matchesDiver(e) && (s.publication_status==="all" || e.publication_status===s.publication_status) && (!s.activity_id || String(e.activity_id)===s.activity_id) && (!s.event_ids || s.event_ids.split(",").map(x=>x.trim()).includes(e.event_id)) && (!s.survey_date || e.survey_date===s.survey_date) && (!s.depth_m || e.depth_m===Number(s.depth_m)) && (!s.year || e.survey_date.startsWith(s.year)) && (!s.site || String(e.site_id) === s.site) && (!s.method || e.methods.includes(s.method)) && (!query || [e.event_id, e.site_name, e.site_english, e.county, e.region, e.label].join(" ").toLowerCase().includes(query)))
+    const filtered = s.events.filter(e => (!s.review_status||((e.publication_status!=="published"||e.submission_count||e.has_working_result)&&e.review_status===s.review_status)) && matchesDiver(e) && (s.publication_status==="all" || e.publication_status===s.publication_status) && (!s.activity_id || String(e.activity_id)===s.activity_id) && (!s.event_ids || s.event_ids.split(",").map(x=>x.trim()).includes(e.event_id)) && (!s.survey_date || e.survey_date===s.survey_date) && (!s.depth_m || e.depth_m===Number(s.depth_m)) && (!s.year || e.survey_date.startsWith(s.year)) && (!s.site || String(e.site_id) === s.site) && (!s.method || e.methods.includes(s.method)) && (!query || [e.event_id, e.site_name, e.site_english, e.county, e.region, e.label].join(" ").toLowerCase().includes(query)))
     const pages = Math.max(1, Math.ceil(filtered.length / 30))
     s.page = Math.min(s.page, pages - 1)
     const rows = filtered.slice(s.page * 30, (s.page + 1) * 30)
@@ -167,7 +167,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
     panel.innerHTML = `
       <div class="panel-header">
         <div>
-          <h2>Reef Check 觀測資料</h2>
+          <h2>Reef Check 調查管理</h2>
           <p class="meta-line">依樣點、日期、時間與深度查看實際調查；未記錄的調查方法不補成零。</p>
         </div>
         <div class="rd-header-actions">
@@ -185,7 +185,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
         <div><strong>${sites.length}</strong><span>有觀測的樣點</span></div>
       </div>
       <form id="rd-filters" class="rd-filters">
-        <label>發布狀態<select name="publication_status">${[["published","已發布"],["draft","草稿"],["archived","封存"],["all","全部"]].map(([v,l])=>`<option value="${v}" ${s.publication_status===v?"selected":""}>${l}</option>`).join("")}</select></label>
+        <label>審核狀態<select name="review_status">${[["","全部審核狀態"],["pending","待合併"],["merged","已合併"],["confirmed","確定"]].map(([v,l])=>`<option value="${v}" ${s.review_status===v?"selected":""}>${l}</option>`).join("")}</select></label><label>發布狀態<select name="publication_status">${[["published","已發布"],["draft","草稿"],["archived","封存"],["all","全部"]].map(([v,l])=>`<option value="${v}" ${s.publication_status===v?"selected":""}>${l}</option>`).join("")}</select></label>
         <label>活動<select name="activity_id">${options([...new Map(s.events.filter(e=>e.activity_id).map(e=>[e.activity_id,[e.activity_id,e.activity_name||`活動 ${e.activity_id}`]])).values()],s.activity_id,"全部活動")}</select></label>
         <label>場次編號（逗號分隔）<input name="event_ids" value="${esc(s.event_ids)}"></label>
         <label>日期<input name="survey_date" type="date" value="${esc(s.survey_date)}"></label>
@@ -201,13 +201,14 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
       </form>
       <p class="meta-line" role="status">符合 ${filtered.length} 個場次 · 第 ${s.page + 1} / ${pages} 頁</p>
       ${s.notice ? `<p id="rd-notice" role="status" class="rd-notice">${esc(s.notice)}</p>` : ""}
-      ${rows.length ? table(["日期／時間", "樣點", "深度", "已記錄方法", ""], rows.map(e => `
+      ${rows.length ? table(["日期／時間", "樣點", "深度", "已記錄方法", "審核／發布狀態", ""], rows.map(e => `
         <tr>
           <td>${esc(e.survey_date)}<small>${e.event_time === "na" ? "時間未記錄" : esc(e.event_time.replaceAll("-", ":"))}</small></td>
           <td><strong>${esc(e.site_name)}</strong><small>${esc(e.site_english)} · ${esc(e.county || e.region)}</small></td>
           <td>${number(e.depth_m)} m</td>
           <td><div class="rd-tags">${e.methods.map(m => `<span>${esc(methods[m] || m)}</span>`).join("")}</div></td>
-          <td><button class="tiny-button" data-event="${e.id}" aria-label="查看 ${esc(e.event_id)}">查看</button></td>
+          <td>${e.publication_status==="published"&&!e.submission_count&&!e.has_working_result?"正式版本":esc(({pending:"待合併",merged:"已合併",confirmed:"確定"})[e.review_status]||"待合併")} · ${esc(({published:"已發布",draft:"草稿",archived:"封存"})[e.publication_status]||"草稿")}<small>${e.submission_count||0} 份待處理紀錄</small></td>
+          <td>${onReviewEvent?`<button class="primary-button" data-review-event="${e.id}" data-review-action="${e.publication_status==="published"&&!e.submission_count?"edit":"review"}">${e.publication_status==="published"?(e.submission_count?"處理修改草稿":"修改"):e.review_status==="merged"?"確認":e.review_status==="confirmed"?"發布":"合併與審核"}</button> `:""}<button class="tiny-button" data-event="${e.id}" aria-label="查看 ${esc(e.event_id)}">查看</button></td>
         </tr>`).join("")) : '<div class="empty-state">沒有符合條件的場次。</div>'}
       <div class="rd-pagination">
         <button class="tiny-button" id="rd-prev" ${s.page === 0 ? "disabled" : ""}>上一頁</button>
@@ -217,12 +218,12 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
     panel.querySelector("#rd-filters").onsubmit = event => {
       event.preventDefault()
       const f = new FormData(event.currentTarget)
-      for (const key of ["year", "site", "method", "diver", "search", "publication_status","activity_id","event_ids","survey_date","depth_m"]) s[key] = String(f.get(key) || "")
+      for (const key of ["year", "site", "method", "diver", "search", "publication_status","review_status","activity_id","event_ids","survey_date","depth_m"]) s[key] = String(f.get(key) || "")
       s.page = 0
       renderList()
     }
     panel.querySelector("#rd-clear").onclick = () => {
-      s.year = s.site = s.method = s.diver = s.search = s.activity_id = s.event_ids = s.survey_date = s.depth_m = "";s.publication_status="published"
+      s.year = s.site = s.method = s.diver = s.search = s.activity_id = s.event_ids = s.survey_date = s.depth_m = "";s.publication_status="all";s.review_status=""
       s.page = 0
       renderList()
     }
@@ -247,6 +248,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
     panel.querySelector("#rd-manage-activities")?.addEventListener("click", event => {
       if (onManageActivities) { event.preventDefault(); onManageActivities() }
     })
+    panel.querySelectorAll('[data-review-event]').forEach(b=>b.onclick=()=>onReviewEvent(s.events.find(e=>String(e.id)===b.dataset.reviewEvent),b.dataset.reviewAction))
     panel.querySelectorAll("[data-event]").forEach(b => { b.onclick = () => openEvent(b.dataset.event) })
   }
 
@@ -335,7 +337,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
           <button type="button" class="tiny-button rd-report-button" id="rd-export-event" ${s.editing || s.exporting ? "disabled" : ""}>下載報告套組 ZIP</button>
           ${[["site", "樣點 Site Excel"], ["summary", "Summary"], ...(s.detail.transects.some(tr => tr.method === "line") ? [["line", "底質 Line Excel"], ["detail-line", "底質詳細資料"]] : []), ...(s.detail.transects.some(tr => tr.method === "belt_fish" || tr.method === "belt_invert") ? [["belt", "生物 Belt Excel"], ["detail-belt", "生物詳細資料"]] : [])].map(([kind, label]) => `<button type="button" class="tiny-button rd-report-button" data-report-kind="${kind}" ${s.editing || s.exporting ? "disabled" : ""}>${label}</button>`).join("")}
           </div>
-          <button type="button" class="danger-button" id="rd-delete-event">刪除此場次</button>
+          ${e.publication_status!=="published"?'<button type="button" class="danger-button" id="rd-delete-event">刪除此場次</button>':""}
         </div>
       </div>
       <dl class="rd-info">
@@ -357,7 +359,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
           <div class="rd-toolbar">
             <h3>${esc(methods[t.method])} #${t.id}</h3>
             <div>
-              ${s.editing ? '<button type="button" class="tiny-button" id="rd-cancel">取消修改</button> <button class="primary-button" id="rd-save">儲存修改</button>' : '<button type="button" class="primary-button" id="rd-edit">編輯這條穿越線</button>'}
+              ${s.editing ? '<button type="button" class="tiny-button" id="rd-cancel">取消修改</button> <button class="primary-button" id="rd-save">儲存修改</button>' : `<button type="button" class="primary-button" id="rd-edit">${onReviewEvent?"修改這筆調查":"編輯這條穿越線"}</button>`}
             </div>
           </div>
           ${metadata(t)}
@@ -396,7 +398,9 @@ export function createReefData({ apiFetch, onCount, onManageActivities }) {
         renderDetail()
       }
     })
+    if(onReviewEvent){panel.querySelectorAll('#rd-add-participant-btn,.rd-remove-participant').forEach(button=>button.hidden=true)}
     panel.querySelector("#rd-edit")?.addEventListener("click", () => {
+      if(onReviewEvent){onReviewEvent(e,e.publication_status==="published"?"edit":"review");return}
       s.editing = true
       s.notice = ""
       renderDetail()

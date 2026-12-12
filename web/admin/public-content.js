@@ -73,7 +73,7 @@ function mediaRow(m = {}) {
   return `<fieldset class="pc-repeat media-row"><legend>圖片</legend><div class="pc-grid">${field("m_url", "圖片網址", m.url, "url", { wide: true })}${field("m_alt", "替代文字", m.alt, "text", { wide: true })}${select("m_valid", "圖片有效性", [["false", "尚未確認"], ["true", "已確認有效"]], String(m.is_valid || false))}${select("m_licensed", "授權", [["false", "尚未確認"], ["true", "已確認授權"]], String(m.license_confirmed || false))}${select("m_published", "發布圖片", [["false", "草稿"], ["true", "發布"]], String(m.is_published || false))}</div><button class="tiny-button danger-tiny" type="button" data-remove-row>移除此圖片</button></fieldset>`
 }
 
-export function createPublicContent({ apiFetch, drawer, notify }) {
+export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }) {
   const s = {
     kind: "",
     items: [],
@@ -508,17 +508,18 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
   }
 
   // ---- survey publication review (drawer) --------------------------------
-  function openReview(item) {
+  function openReview(item, action = "review") {
+    let reviewVersion=""
     const status = rowStatus(item)
     drawer.open({
-      eyebrow: "調查發布",
+      eyebrow: "Reef Check 調查管理",
       title: `${item.site_name || "調查場次"} · ${item.survey_date || ""}`,
       subtitle: item.event_id || `場次 #${item.id}`,
       html: `
         <div class="drawer-hero-meta pc-hero">${statusPill(status)}<span class="pill">${esc(item.depth_m)} m</span></div>
         <section class="pc-form-section" id="pc-event-merge"></section>
         <section class="pc-form-section">
-          <header><h3>原始資料與記錄者</h3><p class="meta-line">發布前請先核對原始資料。</p></header>
+          <header><h3>${status==="published"?"目前已發布版本":"場次參考資料"}</h3><p class="meta-line">修改草稿與待發布合併結果顯示於上方。</p></header>
           <div id="pc-review-detail" class="pc-review-detail"><p class="meta-line" role="status">正在載入核對資料…</p></div>
         </section>
         <form id="pc-publish-form" class="editor-form pc-form">
@@ -526,16 +527,17 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
           <p id="pc-form-error" class="pc-form-error" role="alert" hidden></p>
           <div class="editor-actions pc-sticky-actions">
             <button type="button" class="ghost-button" data-pc-cancel>關閉</button>
-            <button type="submit" class="primary-button">更新發布狀態</button>
+            <button type="submit" class="primary-button">${status==="published"?"更新發布內容或狀態":"更新發布狀態"}</button>
           </div>
         </form>`,
       bind(body) {
         body.querySelector("[data-pc-cancel]").onclick = () => drawer.close()
         mountEventMerge(body.querySelector("#pc-event-merge"), item.id, apiFetch, async () => {
           drawer.close()
-          await load()
-          openReview(item)
-        })
+          await onEventChanged?.()
+          const detail=await apiFetch(`/admin/reef-check-data/events/${item.id}`)
+          openReview(detail.event)
+        }, {startEdit:action==="edit",onLoaded:review=>{reviewVersion=review.version}})
         const detailEl = body.querySelector("#pc-review-detail")
         Promise.all([apiFetch(`/admin/reef-check-data/events/${item.id}`), apiFetch("/admin/reef-check-data/codes")])
           .then(([detail, codes]) => { detailEl.innerHTML = renderPublicationReview(detail, codes) })
@@ -552,15 +554,16 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
       errorEl.focus()
     }
     errorEl.hidden = true
-          if (next === status) { errorEl.textContent = "發布狀態沒有變更。"; errorEl.hidden = false; return }
+          if (next === status && !(next==="published" && item.has_working_result)) { errorEl.textContent = "發布狀態沒有變更，且沒有待發布的修改。"; errorEl.hidden = false; return }
           if (!window.confirm(`確定將調查 #${item.id} 改為「${STATUS[next]?.label || next}」？請先核對原始資料。`)) return
           const submit = form.querySelector('[type="submit"]')
           submit.disabled = true
           try {
-            await apiFetch(`/admin/reef-check-data/events/${item.id}/publication`, { method: "PATCH", body: { publication_status: next, confirm: true } })
+            await apiFetch(`/admin/reef-check-data/events/${item.id}/publication`, { method: "PATCH", body: { publication_status: next, confirm: true, version:reviewVersion } })
             notify({ tone: "ok", title: "已更新發布狀態", message: `${item.site_name || ""} ${item.survey_date || ""} → ${STATUS[next]?.label || next}`, id: "pc-publish" })
             drawer.close()
-            await load()
+            await onEventChanged?.()
+            if(s.kind==="event")await load()
           } catch (error) {
             errorEl.textContent = error.message || "更新失敗"
             errorEl.hidden = false
@@ -572,6 +575,7 @@ export function createPublicContent({ apiFetch, drawer, notify }) {
   }
 
   return {
+    openEventReview:openReview,
     render,
     load,
     leave() {

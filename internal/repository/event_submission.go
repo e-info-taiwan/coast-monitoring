@@ -80,6 +80,10 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 				return e
 			}
 		}
+		if _, e = db.Exec(ctx, `INSERT INTO event_submission(event_id,generation,source_kind,payload,source_snapshot) SELECT id,submission_generation,'published_base',reef_submission_from_event(id),reef_submission_source_snapshot(id) FROM event WHERE id=$1 AND publication_status='published' AND NOT EXISTS(SELECT 1 FROM event_submission WHERE event_id=$1 AND generation=event.submission_generation)`, id); e != nil {
+			return e
+		}
+
 		// Never store the shared activity access code in a submission or audit snapshot.
 		sub.ActivityCode = ""
 		raw, e := json.Marshal(sub)
@@ -95,13 +99,18 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			actorID = actor.ID
 		}
 		var sid int64
-		if e = db.QueryRow(ctx, `INSERT INTO event_submission(event_id,submitted_by,recorder_names,payload) VALUES($1,$2,$3,$4) RETURNING id`, id, actorID, names, raw).Scan(&sid); e != nil {
+		if e = db.QueryRow(ctx, `INSERT INTO event_submission(event_id,submitted_by,recorder_names,payload,generation) SELECT $1,$2,$3,$4,submission_generation FROM event WHERE id=$1 RETURNING id`, id, actorID, names, raw).Scan(&sid); e != nil {
 			return e
 		}
-		if _, e = db.Exec(ctx, `UPDATE event SET review_status='pending',merged_by=NULL,merged_at=NULL,confirmed_by=NULL,confirmed_at=NULL,publication_status='draft',updated_at=clock_timestamp() WHERE id=$1`, id); e != nil {
+		if e = resetEventReview(ctx, db, id); e != nil {
 			return e
 		}
-		result = service.ReefCheckSubmissionResult{SubmissionID: sid, EventDBID: id, EventID: eventID, SurveyDBID: survey, Status: "saved", ReviewStatus: "pending", PublicationStatus: "draft", ReceiptID: fmt.Sprintf("RC-S-%d", sid), SiteNameZH: name, SiteNameEN: english, SurveyDate: sub.Event.SurveyDate, EventTime: tm, DepthM: sub.Event.DepthM, SavedAt: time.Now().UTC().Format(time.RFC3339)}
+		var publication string
+		if e = db.QueryRow(ctx, `SELECT publication_status FROM event WHERE id=$1`, id).Scan(&publication); e != nil {
+			return e
+		}
+
+		result = service.ReefCheckSubmissionResult{SubmissionID: sid, EventDBID: id, EventID: eventID, SurveyDBID: survey, Status: "saved", ReviewStatus: "pending", PublicationStatus: publication, ReceiptID: fmt.Sprintf("RC-S-%d", sid), SiteNameZH: name, SiteNameEN: english, SurveyDate: sub.Event.SurveyDate, EventTime: tm, DepthM: sub.Event.DepthM, SavedAt: time.Now().UTC().Format(time.RFC3339)}
 		for _, t := range sub.Transects {
 			result.Methods = append(result.Methods, t.Method)
 		}
@@ -117,7 +126,7 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 	if err = json.Unmarshal(raw, &out.Event); err != nil {
 		return
 	}
-	out.Submissions, err = jsonRows[service.EventSubmission](ctx, r.db, `SELECT to_jsonb(s)||jsonb_build_object('created_at',s.created_at::text) FROM event_submission s WHERE event_id=$1 ORDER BY id`, id)
+	out.Submissions, err = jsonRows[service.EventSubmission](ctx, r.db, `SELECT (to_jsonb(s)-'source_snapshot')||jsonb_build_object('created_at',s.created_at::text) FROM event_submission s WHERE event_id=$1 AND generation=(SELECT submission_generation FROM event WHERE id=$1) AND NOT EXISTS(SELECT 1 FROM event_submission n WHERE n.supersedes_id=s.id) ORDER BY id`, id)
 	if err != nil {
 		return
 	}
@@ -163,99 +172,20 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 	if err != nil {
 		return
 	}
+	if out.Event.HasWorkingResult {
+		err = r.db.QueryRow(ctx, `SELECT payload FROM event_working_result WHERE event_id=$1 AND generation=$2`, id, out.Event.SubmissionGeneration).Scan(&out.Candidate)
+		if err != nil {
+			return
+		}
+		out.CandidateFields, err = service.MergeFields([]service.EventSubmission{{ID: 0, Payload: out.Candidate}})
+		if err != nil {
+			return
+		}
+	}
+
 	var version string
-	err = r.db.QueryRow(ctx, `SELECT updated_at::text FROM event WHERE id=$1`, id).Scan(&version)
+	err = r.db.QueryRow(ctx, `SELECT updated_at::text||':'||review_version::text FROM event WHERE id=$1`, id).Scan(&version)
 	b, _ := json.Marshal(out.Submissions)
 	out.Version = fmt.Sprintf("%x", sha256.Sum256(append([]byte(version), b...)))
 	return
-}
-func (r ReefDataRepository) MergeEvent(ctx context.Context, id int, in service.EventMergeInput, actor policy.User) error {
-	if !policy.CanUseAdminAPI(actor) {
-		return service.ErrForbidden
-	}
-	return reefTransaction(ctx, r.db, func(db DBTX) error {
-		var locked int
-		if err := db.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
-			return translateError(err)
-		}
-		repo := ReefDataRepository{db: mergeDB{db}}
-		review, err := repo.MergeReview(ctx, id)
-		if err != nil {
-			return err
-		}
-		if in.Version != review.Version {
-			return service.ErrConflict
-		}
-		if len(review.Submissions) == 0 {
-			return fmt.Errorf("%w: 尚無提交紀錄", service.ErrValidation)
-		}
-		sub, err := service.ResolveMerge(review.Fields, in.Resolutions)
-		if err != nil {
-			return err
-		}
-		// A merge may resolve metadata, but cannot silently move a submission to another survey.
-		if sub.Event.SiteID != review.Event.SiteID || sub.Event.SurveyDate != review.Event.SurveyDate {
-			return fmt.Errorf("%w: 場次識別不同，請先核對是否屬於同一場次", service.ErrValidation)
-		}
-		if err = sub.Validate(); err != nil {
-			return err
-		}
-		if _, err = db.Exec(ctx, `UPDATE event SET event_time=$2,depth_m=$3 WHERE id=$1`, id, sub.Event.EventTime, sub.Event.DepthM); err != nil {
-			return translateError(err)
-		}
-		if _, err = db.Exec(ctx, `DELETE FROM transect WHERE event_id=$1`, review.Event.EventID); err != nil {
-			return err
-		}
-		if _, err = repo.materializeSurvey(ctx, sub, &actor, id); err != nil {
-			return err
-		}
-		m := sub.EntryMetadata
-		if _, err = db.Exec(ctx, `UPDATE reef_check_entry_metadata SET weather=NULLIF($2,''),air_temperature_c=$3,latitude=$4,longitude=$5 WHERE event_id=$1`, id, m.Weather, m.AirTemperature, m.Latitude, m.Longitude); err != nil {
-			return err
-		}
-		sub.ActivityCode = ""
-		raw, _ := json.Marshal(sub)
-		if _, err = db.Exec(ctx, `UPDATE event SET submission_snapshot=$2 WHERE id=$1`, id, raw); err != nil {
-			return err
-		}
-		res, _ := json.Marshal(in.Resolutions)
-		ids := []int64{}
-		for _, s := range review.Submissions {
-			ids = append(ids, s.ID)
-		}
-		if _, err = db.Exec(ctx, `UPDATE event SET review_status='merged',merged_by=$2,merged_at=clock_timestamp(),confirmed_by=NULL,confirmed_at=NULL,publication_status='draft' WHERE id=$1`, id, actor.ID); err != nil {
-			return err
-		}
-		_, err = db.Exec(ctx, `INSERT INTO event_merge_audit(event_id,actor_id,action,submission_ids,resolutions,result) VALUES($1,$2,'merge',$3,$4,$5)`, id, actor.ID, ids, res, raw)
-		return err
-	})
-}
-func (r ReefDataRepository) ConfirmEvent(ctx context.Context, id int, version string, actor policy.User) error {
-	if !policy.CanUseAdminAPI(actor) {
-		return service.ErrForbidden
-	}
-	return reefTransaction(ctx, r.db, func(db DBTX) error {
-		var locked int
-		if err := db.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
-			return translateError(err)
-		}
-		review, err := (ReefDataRepository{db: mergeDB{db}}).MergeReview(ctx, id)
-		if err != nil {
-			return err
-		}
-		if version != review.Version {
-			return service.ErrConflict
-		}
-		if review.Event.ReviewStatus != "merged" || review.Event.MergedBy == nil || *review.Event.MergedBy == actor.ID {
-			return fmt.Errorf("%w: 必須由非合併者的另一位管理員確認", service.ErrValidation)
-		}
-		if err = validateStoredEvent(ctx, db, review.Event.EventID); err != nil {
-			return err
-		}
-		if _, err = db.Exec(ctx, `UPDATE event SET review_status='confirmed',confirmed_by=$2,confirmed_at=clock_timestamp() WHERE id=$1`, id, actor.ID); err != nil {
-			return err
-		}
-		_, err = db.Exec(ctx, `INSERT INTO event_merge_audit(event_id,actor_id,action,submission_ids,result) SELECT $1,$2,'confirm',submission_ids,result FROM event_merge_audit WHERE event_id=$1 AND action='merge' ORDER BY id DESC LIMIT 1`, id, actor.ID)
-		return err
-	})
 }

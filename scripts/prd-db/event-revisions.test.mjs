@@ -1,0 +1,21 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {JSDOM} from 'jsdom'
+import {renderSubmissionEditor} from '../../web/admin/submission-editor.js'
+import {createReefData} from '../../web/admin/reef-data.js'
+
+test('unified investigation list includes drafts and published records and routes published edits to submissions',async()=>{
+ const dom=new JSDOM('<main></main>');const old={window:globalThis.window,document:globalThis.document,FormData:globalThis.FormData};Object.assign(globalThis,{window:dom.window,document:dom.window.document,FormData:dom.window.FormData});let action,mutations=0
+ const common={site_name:'潮境',site_english:'Chaojing',county:'基隆',survey_date:'2026-12-19',event_time:'09:00',depth_m:5,methods:['line']}
+ const events=[{...common,id:1,event_id:'published',publication_status:'published',review_status:'confirmed',submission_count:0},{...common,id:2,event_id:'draft',publication_status:'draft',review_status:'pending',submission_count:1},{...common,id:3,event_id:'modified',publication_status:'published',review_status:'merged',submission_count:2}]
+ try{const app=createReefData({apiFetch:async(p,o)=>{if(o)mutations++;return p.endsWith('/events')?events:[]},onCount(){},onReviewEvent:(event,mode)=>action={id:event.id,mode}});await app.load();const main=document.querySelector('main');app.render(main);assert.equal(main.querySelectorAll('[data-review-event]').length,3);assert.equal(main.querySelector('[data-review-event="1"]').textContent,'修改');main.querySelector('[data-review-event="1"]').click();assert.deepEqual(action,{id:1,mode:'edit'});assert.equal(main.querySelector('[data-review-event="3"]').textContent,'處理修改草稿');main.querySelector('[data-review-event="2"]').click();assert.deepEqual(action,{id:2,mode:'review'});assert.equal(mutations,0);const form=main.querySelector('#rd-filters');form.querySelector('[name="review_status"]').value='pending';form.onsubmit({preventDefault(){},currentTarget:form});assert.equal(main.querySelectorAll('[data-review-event]').length,1);assert.ok(main.querySelector('[data-review-event="2"]'));app.reset()}finally{Object.assign(globalThis,old);dom.window.close()}
+})
+test('submission editor saves only edited values as an optimistic patch and preserves zero and NA',async()=>{
+ const dom=new JSDOM('<main></main>');const host=dom.window.document.querySelector('main');let posted,refreshed=0;const review={event:{id:7},version:'v3',fields:[{path:'/event/site_id',choices:[{submission_id:9,value:2}]},{path:'/belt_observations/["fish","Snapper","",1]/count',choices:[{submission_id:9,value:4}]},{path:'/entry_metadata/latitude',choices:[{submission_id:9,value:null}]},{path:'/transects/["line"]/recorders',choices:[{submission_id:9,value:['甲','乙']}]}]}
+ try{renderSubmissionEditor(host,review,{id:9},p=>p,async(p,o)=>posted={p,...o},async()=>{refreshed++});assert.equal(host.querySelectorAll('input').length,3);const inputs=host.querySelectorAll('input');inputs[0].value='0';await host.querySelector('form').onsubmit({preventDefault(){}});assert.equal(posted.p,'/admin/reef-check-data/events/7/submissions/9');assert.deepEqual(posted.body,{version:'v3',resolutions:{'/belt_observations/["fish","Snapper","",1]/count':0}});assert.equal(refreshed,1);assert.match(host.textContent,/才會更新公開資料/)}finally{dom.window.close()}
+})
+
+test('editing bleaching status keeps the compatibility flag consistent without turning unknown into no bleaching',async()=>{
+ const dom=new JSDOM('<main></main>');const host=dom.window.document.querySelector('main');let sent;const base='/substrate_points/[1,0,"surface"]';const review={event:{id:7},version:'v4',fields:[{path:base+'/health_status',choices:[{submission_id:9,value:null}]},{path:base+'/is_bleached',choices:[{submission_id:9,value:null}]}]}
+ try{renderSubmissionEditor(host,review,{id:9},p=>p,async(p,o)=>sent=o.body,async()=>{});assert.equal(host.querySelectorAll('select').length,1);const select=host.querySelector('select');assert.equal(select.value,'');select.value='not_bleached';await host.querySelector('form').onsubmit({preventDefault(){}});assert.deepEqual(sent.resolutions,{[base+'/health_status']:'not_bleached',[base+'/is_bleached']:false})}finally{dom.window.close()}
+})

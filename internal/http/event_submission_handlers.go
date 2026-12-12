@@ -56,3 +56,49 @@ func (h *AdminHandlers) EventMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
+
+type eventSubmissionEditor interface {
+	StartEventEdit(context.Context, int, string, policy.User) (int64, error)
+	EditEventSubmission(context.Context, int, int64, service.EventSubmissionEdit, policy.User) error
+}
+
+func (h *AdminHandlers) EditEventSubmission(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireReefDataAdmin(w, r, h != nil && h.ReefData != nil)
+	if !ok {
+		return
+	}
+	store, ok := h.ReefData.(eventSubmissionEditor)
+	if !ok {
+		writeError(w, 503, "草稿修改未啟用")
+		return
+	}
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || id <= 0 {
+		writeError(w, 400, "場次識別無效")
+		return
+	}
+	var in service.EventSubmissionEdit
+	if !decodeAdminJSON(w, r, &in) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost {
+		sid, e := store.StartEventEdit(r.Context(), id, in.Version, actor)
+		if e != nil {
+			writeServiceError(w, e, "無法建立修改草稿")
+			return
+		}
+		writeJSON(w, 201, map[string]any{"submission_id": sid})
+		return
+	}
+	sid, err := strconv.ParseInt(chi.URLParam(r, "submission"), 10, 64)
+	if err != nil || sid <= 0 {
+		writeError(w, 400, "紀錄識別無效")
+		return
+	}
+	if err = store.EditEventSubmission(r.Context(), id, sid, in, actor); err != nil {
+		writeServiceError(w, err, "無法儲存草稿")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "saved"})
+}

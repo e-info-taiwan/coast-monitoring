@@ -172,6 +172,7 @@ func (h *PublicHandlers) Publish(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Status  string `json:"publication_status"`
+		Version string `json:"version"`
 		Confirm bool   `json:"confirm"`
 	}
 	if !decodeAdminJSON(w, r, &req) {
@@ -181,7 +182,14 @@ func (h *PublicHandlers) Publish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "封存需二次確認")
 		return
 	}
-	if err = h.Reef.SetPublication(r.Context(), id, req.Status, actor.ID.String()); err != nil {
+	if store, ok := h.Reef.(interface {
+		SetReviewedPublication(context.Context, int, string, string, string) error
+	}); ok && req.Status == "published" {
+		err = store.SetReviewedPublication(r.Context(), id, req.Status, actor.ID.String(), req.Version)
+	} else {
+		err = h.Reef.SetPublication(r.Context(), id, req.Status, actor.ID.String())
+	}
+	if err != nil {
 		writeServiceError(w, err, "發布失敗")
 		return
 	}

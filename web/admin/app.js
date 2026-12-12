@@ -454,10 +454,12 @@ const state = {
 }
 
 const reefData = createReefData({ apiFetch, onCount: () => renderSidebar(),
+  onReviewEvent:(event,action)=>publicContent.openEventReview(event,action),
   onManageActivities: () => resourceNav.querySelector('[data-nav="public_content:activity"]')?.click(),
 })
 const publicContent = createPublicContent({
   apiFetch,
+  onEventChanged:async()=>{await reefData.load();if(state.activeKey===REEF_DATA_KEY)reefData.render(resourcePanel)},
   notify: (options) => {
     const id = showAlert(options)
     if (id && options.tone === "ok") setTimeout(() => dismissAlert(id), 4000)
@@ -480,6 +482,7 @@ function isKnownKey(key) {
 function keyFromHash() {
   try {
     let key = decodeURIComponent(window.location.hash.slice(1))
+    if(key===`${PUBLIC_CONTENT_PREFIX}event`)key=REEF_DATA_KEY
     if(["profile","annotation","chart"].some(kind=>key===`${PUBLIC_CONTENT_PREFIX}${kind}`))key="sites"
     return isKnownKey(key) && canSeeNav(key) ? key : ""
   } catch (_) {
@@ -891,14 +894,14 @@ function renderSidebar() {
     {
       title: "Reef Check 調查",
       items: [
-        ...(isAdmin() ? [{ key: REEF_DATA_KEY, title: "Reef Check 觀測資料", count: reefData.count }] : []),
+        ...(isAdmin() ? [{ key: REEF_DATA_KEY, title: "Reef Check 調查管理", count: reefData.count }] : []),
         { key: "divers", title: "潛水員名冊 (Divers)", count: state.records.divers?.length ?? 0 },
         { key: "sites", title: "調查樣點 (Sites)", count: state.records.sites?.length ?? 0 },
       ],
     },
     {
       title: "公開內容管理",
-      items: PUBLIC_CONTENT_KINDS.filter(x=>!["profile","annotation","chart"].includes(x.kind)).map(({ kind, title }) => ({ key: `${PUBLIC_CONTENT_PREFIX}${kind}`, title, count: null })),
+      items: PUBLIC_CONTENT_KINDS.filter(x=>!["profile","annotation","chart","event"].includes(x.kind)).map(({ kind, title }) => ({ key: `${PUBLIC_CONTENT_PREFIX}${kind}`, title, count: null })),
     },
     {
       title: "Reef Check 字典設定",
@@ -1539,6 +1542,7 @@ async function handleObservationSubmit(event) {
 }
 
 function renderResource(resourceKey) {
+ if(resourceKey===`${PUBLIC_CONTENT_PREFIX}event`){state.activeKey=REEF_DATA_KEY;syncHash(REEF_DATA_KEY);resourceKey=REEF_DATA_KEY}
   if (isPublicContentKey(resourceKey)) {
     const meta = kindMeta(resourceKey.slice(PUBLIC_CONTENT_PREFIX.length))
     sectionEyebrow.textContent = "公開內容管理"
@@ -1550,9 +1554,9 @@ function renderResource(resourceKey) {
   }
   if (resourceKey === REEF_DATA_KEY) {
     sectionEyebrow.textContent = "REEF CHECK"
-    sectionTitle.textContent = "Reef Check 觀測資料"
-    sectionDescription.textContent = "實際調查的場次、穿越線、底質與生物觀測。"
-    if (mobileSectionTitle) mobileSectionTitle.textContent = "Reef Check 觀測資料"
+    sectionTitle.textContent = "Reef Check 調查管理"
+    sectionDescription.textContent = "查看正式觀測、修改草稿、合併衝突與雙人審核發布。"
+    if (mobileSectionTitle) mobileSectionTitle.textContent = "Reef Check 調查管理"
     reefData.render(resourcePanel)
     return
   }

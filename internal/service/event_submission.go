@@ -8,6 +8,9 @@ import (
 )
 
 type EventSubmission struct {
+	Generation    int             `json:"generation"`
+	SourceKind    string          `json:"source_kind"`
+	UpdatedAt     string          `json:"updated_at"`
 	ID            int64           `json:"id"`
 	EventID       int             `json:"event_id"`
 	SubmittedBy   *string         `json:"submitted_by"`
@@ -25,14 +28,16 @@ type MergeField struct {
 	Conflict bool          `json:"conflict"`
 }
 type EventMergeReview struct {
-	History       []json.RawMessage `json:"history"`
-	CanConfirm    bool              `json:"can_confirm"`
-	MergerName    string            `json:"merger_name"`
-	ConfirmerName string            `json:"confirmer_name"`
-	Event         ReefDataEvent     `json:"event"`
-	Submissions   []EventSubmission `json:"submissions"`
-	Fields        []MergeField      `json:"fields"`
-	Version       string            `json:"version"`
+	Candidate       json.RawMessage   `json:"candidate,omitempty"`
+	CandidateFields []MergeField      `json:"candidate_fields"`
+	History         []json.RawMessage `json:"history"`
+	CanConfirm      bool              `json:"can_confirm"`
+	MergerName      string            `json:"merger_name"`
+	ConfirmerName   string            `json:"confirmer_name"`
+	Event           ReefDataEvent     `json:"event"`
+	Submissions     []EventSubmission `json:"submissions"`
+	Fields          []MergeField      `json:"fields"`
+	Version         string            `json:"version"`
 }
 type EventMergeInput struct {
 	Version     string                     `json:"version"`
@@ -110,6 +115,17 @@ func MergeFields(subs []EventSubmission) ([]MergeField, error) {
 	}
 	out := []MergeField{}
 	for _, f := range fields {
+		if f.Path == "/format" {
+			format := "reefcheck-web-v4"
+			for _, c := range f.Choices {
+				if c.Value != "reefcheck-web-v4" {
+					format = "reefcheck-review-v1"
+				}
+			}
+			for i := range f.Choices {
+				f.Choices[i].Value = format
+			}
+		}
 		base, _ := json.Marshal(f.Choices[0].Value)
 		for _, c := range f.Choices[1:] {
 			b, _ := json.Marshal(c.Value)
@@ -224,4 +240,9 @@ func ResolveMerge(fields []MergeField, res map[string]json.RawMessage) (ReefChec
 	var sub ReefCheckSurveySubmission
 	err = json.Unmarshal(raw, &sub)
 	return sub, err
+}
+
+type EventSubmissionEdit struct {
+	Version     string                     `json:"version"`
+	Resolutions map[string]json.RawMessage `json:"resolutions"`
 }

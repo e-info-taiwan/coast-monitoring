@@ -1,6 +1,7 @@
+import { renderSubmissionEditor } from "./submission-editor.js"
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
 const labels = {pending:"待合併",merged:"已合併",confirmed:"確定"}
-const fields = {event:"場次",entry_metadata:"環境資訊",event_time:"場次時間",survey_date:"調查日期",depth_m:"深度",latitude:"緯度",longitude:"經度",cwa_station_id:"氣象署測站",weather:"天氣",air_temperature_c:"氣溫",transects:"調查方法",substrate_points:"底質測點",substrate_bleaching:"白化",belt_observations:"物種觀測",impact_observations:"環境衝擊",mud_audit:"泥下紀錄",count:"數量",raw_value:"觀測值",substrate_code:"底質代碼",health_status:"健康狀態",record_status:"記錄狀態",recorders:"記錄者",water_temp_c:"水溫",comments:"備註"}
+const fields = {fish_size_mode:"魚類體長模式",fish_length_mode:"魚類體長模式",classify_hard_coral:"分類硬珊瑚型態",coral_morphology:"硬珊瑚型態",rkc_bleaching_note:"新死珊瑚說明",other_damage_note:"其他損害說明",missing_reason:"未記錄原因",raw_input_code:"原始手板代碼",source_unit:"原始記錄單位",start_time:"開始時間",team_leader:"隊長",team_scientist:"科學指導員",visibility_min_m:"最低能見度",visibility_max_m:"最高能見度",taxon_name_en__lookup:"物種名稱",taxon_size_class__lookup:"體長級距",method:"調查方法",is_bleached:"是否白化",event:"場次",entry_metadata:"環境資訊",event_time:"場次時間",survey_date:"調查日期",depth_m:"深度",latitude:"緯度",longitude:"經度",cwa_station_id:"氣象署測站",weather:"天氣",air_temperature_c:"氣溫",transects:"調查方法",substrate_points:"底質測點",substrate_bleaching:"白化",belt_observations:"物種觀測",impact_observations:"環境衝擊",mud_audit:"泥下紀錄",count:"數量",raw_value:"觀測值",substrate_code:"底質代碼",health_status:"健康狀態",record_status:"記錄狀態",recorders:"記錄者",water_temp_c:"水溫",comments:"備註"}
 const pathLabel = path => {
  const parts=path.split("/").filter(Boolean).map(p=>p.replaceAll("~1","/").replaceAll("~0","~"))
  const names={line:"底質",belt_fish:"魚類",belt_invert:"無脊椎",fish:"魚類",invert:"無脊椎",rare:"罕見生物",surface:"表層",down:"泥下",trash:"垃圾",coral_damage:"珊瑚損害",bleaching:"白化",disease:"疾病"}
@@ -24,16 +25,21 @@ function manualValue(field,text) {
 }
 const valueLabel = v => v === null ? "未記錄" : typeof v === "string" ? (v || "空白") : JSON.stringify(v)
 
-export async function mountEventMerge(root, eventID, apiFetch, onChanged) {
+export async function mountEventMerge(root, eventID, apiFetch, onChanged, options = {}) {
  root.innerHTML = '<p role="status">正在載入多人紀錄…</p>'
  try {
   const review = await apiFetch(`/admin/reef-check-data/events/${eventID}/merge`)
   const e=review.event
+  options.onLoaded?.(review)
+  if(options.startEdit){const result=await apiFetch(`/admin/reef-check-data/events/${eventID}/edit`,{method:"POST",body:{version:review.version}});return mountEventMerge(root,eventID,apiFetch,onChanged,{...options,startEdit:false,editing:result.submission_id})}
   const contributors = new Map([[0,"場次共用資訊"],...review.submissions.map(s => [s.id, `#${s.id} ${(s.recorder_names||[]).join("、") || s.submitted_by || "活動代碼填報者"}`])])
   const conflicts=review.fields.filter(f=>f.conflict&&!f.path.endsWith("/recorders"))
   root.innerHTML=`<header><h3>多人紀錄合併與確認</h3><p>審核狀態：<strong>${escape(labels[e.review_status]||e.review_status)}</strong> · ${review.submissions.length} 份紀錄 · ${conflicts.length} 個差異</p></header>
+   ${e.publication_status==="published"?'<p class="pc-public-version-notice">公開網站持續顯示原已發布版本；下方草稿與合併結果尚未公開。</p>':""}
+   <button type="button" class="primary-button" data-start-edit>${review.submissions.length?"修改草稿":"修改"}</button>
+   <div data-submission-editor-host></div><p>需補登觀測項目時，可在<a href="/public/reef-check/" target="_blank" rel="noopener">志工填報頁</a>以同一場次編號提交，再回此處合併。</p>
    <dl><dt>場次 #${escape(e.id)}</dt><dd>${escape(e.site_name)} · ${escape(e.survey_date)} ${escape(e.event_time)} · ${escape(e.depth_m)} m</dd><dt>合併者／時間</dt><dd>${escape(review.merger_name||e.merged_by||"尚未合併")} ${escape(e.merged_at||"")}</dd><dt>確認者／時間</dt><dd>${escape(review.confirmer_name||e.confirmed_by||"尚未確認")} ${escape(e.confirmed_at||"")}</dd></dl>
-   <details><summary>查看 ${review.submissions.length} 份原始紀錄</summary>${review.submissions.map(s=>`<details><summary>${escape(contributors.get(s.id))} · ${escape(s.created_at)}</summary><pre style="white-space:pre-wrap;max-height:24rem;overflow:auto">${review.fields.flatMap(f=>f.choices.filter(c=>c.submission_id===s.id).map(c=>`${escape(pathLabel(f.path))}：${escape(valueLabel(c.value))}`)).join("<br>")}</pre></details>`).join("")}</details>
+   <details><summary>查看 ${review.submissions.length} 份原始紀錄</summary>${review.submissions.map(s=>`<details><summary>${escape(contributors.get(s.id))} · ${escape(({migrated_draft:"既有草稿遷移",published_edit:"已發布版本的修改",published_base:"原已發布版本",admin_edit:"管理員修改",diver:"潛水員提交"})[s.source_kind]||s.source_kind||"")} · ${escape(s.created_at)}</summary><button type="button" class="tiny-button" data-edit-source="${s.id}">修改這份草稿</button><pre style="white-space:pre-wrap;max-height:24rem;overflow:auto">${review.fields.flatMap(f=>f.choices.filter(c=>c.submission_id===s.id).map(c=>`${escape(pathLabel(f.path))}：${escape(valueLabel(c.value))}`)).join("<br>")}</pre></details>`).join("")}</details>
    <details><summary>合併與確認歷程</summary>${(review.history||[]).map(h=>`<p>${escape(h.action==="merge"?"合併":"確認")} · ${escape(h.actor_name)} · ${escape(h.created_at)} · 來源紀錄：${escape((h.submission_ids||[]).join("、"))}</p>${Object.entries(h.resolutions||{}).map(([p,v])=>`<p>${escape(pathLabel(p))} → ${escape(valueLabel(v))}</p>`).join("")}`).join("")||"尚無審核紀錄"}</details>
    <p>不同項目自動整合；記錄者姓名合併保留。相同項目數值不同時，請逐項決定採用結果。空白、未記錄與 0 視為不同值。</p>
    <form data-merge-form>
@@ -42,8 +48,14 @@ export async function mountEventMerge(root, eventID, apiFetch, onChanged) {
     <details><summary>查看所有自動整合欄位</summary><table class="data-table"><tbody>${review.fields.filter(f=>!f.conflict).map(f=>`<tr><td>${escape(pathLabel(f.path))}</td><td>${escape(valueLabel(f.choices[0].value))}</td></tr>`).join("")}</tbody></table></details>
     <p data-merge-error role="alert" class="pc-form-error" hidden></p>
     <button type="submit" class="primary-button" ${!review.submissions.length?'disabled':""}>${e.review_status==="pending"?"儲存合併結果":"重新合併（需要重新確認）"}</button>
-    ${e.review_status==="merged"?'<button type="button" class="primary-button" data-confirm-merge>確認合併結果</button><p>須由另一位管理員確認；合併者無法自行確認。請同時核對下方正式觀測資料。</p>':""}
-   </form>`
+    ${e.review_status==="merged"?'<button type="button" class="primary-button" data-confirm-merge>確認合併結果</button><p>須由另一位管理員確認；合併者無法自行確認。請核對下方待發布合併結果，確認後仍須發布才會更新公開版本。</p>':""}
+   </form>
+   ${review.candidate_fields?.length?`<section><h3>待發布合併結果</h3><p>這是本次合併後的內容，尚未替換公開資料。</p><div class="submission-candidate-table"><table class="data-table"><tbody>${review.candidate_fields.map(f=>`<tr><th>${escape(pathLabel(f.path))}</th><td>${escape(valueLabel(f.choices[0].value))}</td></tr>`).join("")}</tbody></table></div></section>`:""}`
+  const host=root.querySelector('[data-submission-editor-host]')
+  const editSource=id=>{const source=review.submissions.find(s=>String(s.id)===String(id));if(source)renderSubmissionEditor(host,review,source,pathLabel,apiFetch,async()=>{await onChanged()})}
+  root.querySelector('[data-start-edit]').onclick=async()=>{try{const result=await apiFetch(`/admin/reef-check-data/events/${eventID}/edit`,{method:'POST',body:{version:review.version}});await mountEventMerge(root,eventID,apiFetch,onChanged,{...options,startEdit:false,editing:result.submission_id})}catch(e){host.textContent=e.message}}
+  root.querySelectorAll('[data-edit-source]').forEach(button=>button.onclick=()=>editSource(button.dataset.editSource))
+  if(options.editing)editSource(options.editing)
   root.querySelectorAll("[data-choice]").forEach(select=>select.onchange=()=>{const input=root.querySelector(`[data-custom="${select.dataset.choice}"]`);input.hidden=select.value!=="custom";input.required=false})
   const latest=(review.history||[]).find(h=>h.action==="merge")
   if(latest && e.review_status!=="pending")conflicts.forEach((f,i)=>{if(!Object.hasOwn(latest.resolutions||{},f.path))return;const value=latest.resolutions[f.path];const index=f.choices.findIndex(c=>JSON.stringify(c.value)===JSON.stringify(value));const select=root.querySelector(`[data-choice="${i}"]`);select.value=index<0?"custom":String(index);select.onchange();if(index<0)root.querySelector(`[data-custom="${i}"]`).value=value===null?"":String(value)})

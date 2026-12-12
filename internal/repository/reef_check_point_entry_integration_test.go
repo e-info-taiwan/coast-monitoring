@@ -64,7 +64,7 @@ func TestPointEntryPreservesPublicationAndHistoricalTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Event.EntryMetadata == nil || detail.Event.EntryMetadata.Weather != "晴" || detail.Event.PublicationStatus != "draft" {
+	if detail.Event.EntryMetadata == nil || detail.Event.EntryMetadata.Weather != "晴" || detail.Event.PublicationStatus != "published" {
 		t.Fatalf("metadata/publication lost: %+v", detail.Event)
 	}
 	point := detail.Transects[0].Points[0]

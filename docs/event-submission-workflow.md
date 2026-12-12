@@ -1,30 +1,49 @@
-# Reef Check 多人提交與雙人審核
+# Reef Check 調查管理：提交、審核與版本發布
 
-`event` 是共用場次；`event_submission` 保存不可覆寫的個人提交內容、記錄者姓名與登入使用者（活動代碼匿名填報時為空）。既有瀏覽器本機草稿仍可繼續編輯，送出後建立獨立 submission，原始資料不會被合併結果覆寫。
+## 單一入口
 
-## 操作
+「Reef Check 調查管理」合併原觀測資料與調查發布入口，同一列表可篩選場次、審核狀態及發布狀態。舊的 `#public_content:event` 連結會導向 `#reef_data`。正式觀測仍可檢視與下載；所有修改透過 submission 進行。
 
-1. 潛水員透過原填報頁驗證活動並送出。相同樣點、日期、時間與深度會找到同一場次；若實際記錄時間或深度不同，可填窗口提供的「既有場次編號」，由後端驗證活動與樣點歸屬。
-2. 管理員進入「調查發布 → 合併、確認與發布」，查看共用場次、所有來源與差異。不同觀測項目自動整合，記錄者姓名取聯集；相同觀測項目的不同值需逐欄選用或人工修正。NA、空白與 0 不互換，不會自動加總或平均。
-3. 所有衝突處理完成並通過既有完整性驗證後，交易式取代正式觀測明細，狀態改為 `merged`，保存 `merged_by`、`merged_at` 與合併稽核紀錄。時間與深度可依核對結果修正，樣點或日期不同需先核對場次，不能直接跨場次合併。
-4. 另一位管理員核對正式觀測結果及處理歷程後確認，狀態改為 `confirmed`，記錄 `confirmed_by`、`confirmed_at`。後端與資料庫約束都禁止合併者自行確認。
-5. `confirmed` 才能發布；審核狀態與 `publication_status` 獨立。
+- 已發布且沒有待處理草稿：主要操作為「修改」。
+- 已發布且有修改：操作為「處理修改草稿」，公開網站仍顯示原版本。
+- 未發布：依狀態提供「合併與審核」、「確認」或「發布」。
 
-新增提交、重新合併、修改正式觀測、參與者或填報環境資訊都會撤銷原確認並回到草稿發布狀態。合併與確認使用版本雜湊及場次鎖，拒絕過期操作。所有 submission 都參與合併，衝突處理與採用來源保存在 `event_merge_audit`，也出現在管理介面與公開內容稽核頁。
+## 資料與流程
 
-## Schema 與 API
+`event` 與其觀測明細保存正式版本，`event_submission` 保存每位填寫者的紀錄。`event_working_result` 保存本輪合併結果，編輯、合併與另一位管理員確認均不會覆寫正式明細。
 
-Migration：`000024_event_submissions.sql`。部署後端前以明確指定的 `DATABASE_URL` 執行 `go run ./cmd/migrate`。既有歷史場次保留其資料與發布狀態，預設審核狀態是 `pending`，不虛構合併者或確認者；本次不自動把歷史匯入資料轉成潛水員 submission。歷史場次若要走新審核流程，需有對應的完整 submission，合併會以提交內容取代正式明細。
+1. 潛水員提交獨立紀錄；相同樣點、日期、時間及深度共用場次，也可以明確填入同活動的既有場次編號。
+2. 「修改」會從當前資料庫明細建立完整 submission，而非直接使用可能過期的最後送出快照。草稿表單可修改數值、場次時間、環境資訊、備註與記錄者，0 與 NA 分開保存。
+3. 每次儲存修改都新增一筆以 `supersedes_id` 關聯舊紀錄的 submission，原紀錄不覆寫；只將本輪未被取代的紀錄納入合併。
+4. 管理員合併、逐項選用或修正衝突。記錄者姓名取聯集，數值不自動加總或平均。資料完整性在隔離的資料庫 savepoint 驗證，驗證後回滾測試寫入，將結果存入 `event_working_result`，記錄合併者。
+5. 另一位管理員確認待發布結果，後端及資料庫約束都禁止合併者自行確認。
+6. 發布時檢查審核版本、正式資料基準與確認狀態，於同一交易內寫入正式明細並發布。任何失敗都回滾；公開讀者會看到完整舊版本或完整新版本。
 
-- 既有 `POST /api/public/reef-check/surveys` 和 `/api/app/reef-check/surveys` 改為保存 submission，回傳 `submission_id` 與場次 `id`。
-- 可選的 `event_db_id` 指定加入既有場次；匿名加入仍必須驗證活動代碼與場次活動歸屬。
-- `GET /api/admin/reef-check-data/events/{id}/merge`：來源、差異、正式場次、版本與稽核歷程。
-- `POST /api/admin/reef-check-data/events/{id}/merge`：`{version, resolutions}`，resolutions 以回傳的欄位路徑對應採用值。未解決差異、無效值或版本過期均拒絕。
-- `POST /api/admin/reef-check-data/events/{id}/confirm`：`{version}`，僅限非合併者的管理員。
+公開版本的時間戳在審核期間保持不變。重新發布後進入下一個 `submission_generation`，舊紀錄與稽核歷程仍保留，不會與下一次修改重複合併。新 submission 或草稿修改會撤銷本輪合併與確認，保留原公開版本。直接修改已發布觀測、參與人員或刪除已發布場次的舊 API 會拒絕操作，導引使用草稿流程。
 
-Submission 的活動存取代碼不會保存到資料庫或稽核紀錄。未登入填報的姓名屬於自填資訊；此功能沿用既有活動代碼驗證方式，不將自填姓名宣稱為已驗證身分。
+## 既有草稿遷移
 
-## 驗證
+Migration `000025_submission_revisions.sql` 會從既有 `publication_status='draft'` 場次的實際資料重建 submission，標記 `source_kind='migrated_draft'`，以唯一的 `migration_key` 防止重複遷移。已有本輪提交但仍有舊正式草稿明細的待審場次，也會保留該明細為獨立來源供比較。
+
+- 不推測提交者，未知 `submitted_by` 保留 NULL。
+- 保存 0、NULL／NA、原始手板代碼、歷史單位、記錄者，以及完整原始明細 `source_snapshot`；不保存活動存取代碼。
+- 遷移不刪除原始 event、穿越線或觀測資料。這些明細可作參考，草稿工作流以 submissions 為準。
+- 已發布資料不會自動改成草稿或被假設為已確認；原有發布狀態保留，只有開始修改才建立新 submission。
+- 舊版已合併或已確認但未發布的結果會轉存待發布結果，保留原審核者。
+- 不足以通過完整性驗證的歷史草稿，須補齊有效資料後才能合併與發布；不以 0 填補缺漏。可透過志工手板以同場次編號補交觀測。
+
+重新發布保留未修改的觀察者關聯、海溫來源、原始手板代碼及附帶目擊資料；合併與確認者不會被當作原始觀察者。
+
+## API 與部署
+
+- `POST /api/admin/reef-check-data/events/{id}/edit`：`{version}`，建立或開啟修改草稿，回傳 `submission_id`。
+- `PATCH /api/admin/reef-check-data/events/{id}/submissions/{submission}`：`{version,resolutions}`，新增取代版本，保留原提交。
+- `GET /api/admin/reef-check-data/events/{id}/merge`：本輪來源、差異、待發布結果、權限與版本。
+- `POST /api/admin/reef-check-data/events/{id}/merge`：`{version,resolutions}`。
+- `POST /api/admin/reef-check-data/events/{id}/confirm`：`{version}`，僅非合併者的管理員可確認。
+- `PATCH /api/admin/reef-check-data/events/{id}/publication`：發布時帶 `{publication_status:"published",version,confirm:true}`，版本過期會拒絕。
+
+Migration 需先於新版查詢生效。服務啟動時會依序自動執行未套用的 migrations；也可對明確指定的 `DATABASE_URL` 執行 `go run ./cmd/migrate`。本次修改不需要重寫已部署的 `000024`。
 
 ```sh
 go test ./...

@@ -22,7 +22,7 @@ type ReefDataRepository struct{ db DBTX }
 func NewReefDataRepository(db DBTX) ReefDataRepository { return ReefDataRepository{db: db} }
 
 const reefEventSelect = `SELECT jsonb_build_object(
- 'review_status',e.review_status,'merged_by',e.merged_by,'merged_at',e.merged_at,'confirmed_by',e.confirmed_by,'confirmed_at',e.confirmed_at,'submission_count',(SELECT count(*) FROM event_submission x WHERE x.event_id=e.id),
+ 'submission_generation',e.submission_generation,'has_working_result',EXISTS(SELECT 1 FROM event_working_result w WHERE w.event_id=e.id AND w.generation=e.submission_generation),'review_status',e.review_status,'merged_by',e.merged_by,'merged_at',e.merged_at,'confirmed_by',e.confirmed_by,'confirmed_at',e.confirmed_at,'submission_count',(SELECT count(*) FROM event_submission x WHERE x.event_id=e.id AND x.generation=e.submission_generation AND NOT EXISTS(SELECT 1 FROM event_submission n WHERE n.supersedes_id=x.id)),
  'entry_metadata',(SELECT to_jsonb(m) FROM reef_check_entry_metadata m WHERE m.event_id=e.id),
  'activity_name',(SELECT c.data->>'title' FROM public_content c WHERE c.id=e.activity_id),
  'missing_reason',e.missing_reason,'publication_status',e.publication_status,'id',e.id,'event_id',e.event_id,'survey_id',s.id,'survey_date',e.survey_date::text,
@@ -194,6 +194,9 @@ func (r ReefDataRepository) Transect(ctx context.Context, id int, lock bool) (se
 // Update must run in the same transaction as Transect(lock=true), validation and audit logging.
 // Only existing child rows are updated: missing methods, layers, taxa and roster links stay missing.
 func (r ReefDataRepository) Update(ctx context.Context, id int, u service.ReefDataUpdate) (service.ReefDataTransect, error) {
+	if err := r.requireUnpublishedTransect(ctx, id); err != nil {
+		return service.ReefDataTransect{}, err
+	}
 	if m := u.Metadata; m != nil {
 		_, err := r.db.Exec(ctx, `UPDATE transect SET start_time=$2,water_temp_c=$3,visibility_min_m=$4,visibility_max_m=$5,comments=$6,rkc_bleaching_note=$7 WHERE id=$1`, id, m.StartTime, m.WaterTemp, m.VisibilityMin, m.VisibilityMax, m.Comments, m.RKCNote)
 		if err != nil {
@@ -429,6 +432,9 @@ func (r ReefDataRepository) DeleteEvent(ctx context.Context, id int) (service.Re
 	if err != nil {
 		return detail, err
 	}
+	if detail.Event.PublicationStatus == "published" {
+		return detail, fmt.Errorf("%w: 已發布場次請先封存，不能直接刪除", service.ErrConflict)
+	}
 	var surveyID int
 	err = r.db.QueryRow(ctx, `SELECT survey_id FROM event WHERE id=$1`, id).Scan(&surveyID)
 	if err != nil {
@@ -514,6 +520,9 @@ func (r ReefDataRepository) Divers(ctx context.Context) ([]service.ReefDataDiver
 }
 
 func (r ReefDataRepository) AddParticipant(ctx context.Context, transectID int, p service.ReefDataParticipantInput) error {
+	if err := r.requireUnpublishedTransect(ctx, transectID); err != nil {
+		return err
+	}
 	diverID := 0
 	if p.DiverID != nil && *p.DiverID > 0 {
 		diverID = *p.DiverID
@@ -567,6 +576,13 @@ func (r ReefDataRepository) ParticipantSnapshot(ctx context.Context, id int) (js
 }
 
 func (r ReefDataRepository) RemoveParticipant(ctx context.Context, participantID int) error {
+	var tid int
+	if err := r.db.QueryRow(ctx, `SELECT transect_id FROM transect_participant WHERE id=$1`, participantID).Scan(&tid); err != nil {
+		return translateError(err)
+	}
+	if err := r.requireUnpublishedTransect(ctx, tid); err != nil {
+		return err
+	}
 	tag, err := r.db.Exec(ctx, `DELETE FROM transect_participant WHERE id=$1`, participantID)
 	if err != nil {
 		return translateError(err)
@@ -1284,9 +1300,22 @@ func (r ReefDataRepository) Config(ctx context.Context) (service.ReefCheckConfig
 }
 
 func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.ReefCheckSurveySubmission, actor *policy.User, targetID int) (service.ReefCheckSubmissionResult, error) {
+	down := []service.ReefCheckSubstratePointInput{}
+	if targetID > 0 && sub.Format == "reefcheck-review-v1" {
+		surface := []service.ReefCheckSubstratePointInput{}
+		for _, p := range sub.SubstratePoints {
+			if p.SubstrateLayer == "down" {
+				down = append(down, p)
+			} else {
+				surface = append(surface, p)
+			}
+		}
+		sub.SubstratePoints = surface
+	}
 	if err := sub.Validate(); err != nil {
 		return service.ReefCheckSubmissionResult{}, err
 	}
+	sub.SubstratePoints = append(sub.SubstratePoints, down...)
 
 	exec := r.db
 	if starter, ok := r.db.(txStarter); ok {
@@ -1507,8 +1536,12 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 				}
 			}
 			var userID *uuid.UUID
-			if actor != nil {
+			if actor != nil && targetID == 0 {
 				userID = &actor.ID
+			} else if targetID > 0 {
+				if err := exec.QueryRow(ctx, `SELECT user_id FROM diver WHERE id=$1`, diverID).Scan(&userID); err != nil {
+					return err
+				}
 			}
 			_, err = exec.Exec(ctx, `
 				INSERT INTO transect_participant (transect_id, diver_id, user_id, role)
@@ -1528,13 +1561,13 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 				}
 			}
 		}
-		if t.TeamLeader != "" {
-			if err := addParticipant(t.TeamLeader, "team_leader"); err != nil {
+		for _, name := range strings.FieldsFunc(t.TeamLeader, func(r rune) bool { return r == '、' || r == ',' }) {
+			if err := addParticipant(name, "team_leader"); err != nil {
 				return service.ReefCheckSubmissionResult{}, translateError(err)
 			}
 		}
-		if t.TeamScientist != "" {
-			if err := addParticipant(t.TeamScientist, "team_scientist"); err != nil {
+		for _, name := range strings.FieldsFunc(t.TeamScientist, func(r rune) bool { return r == '、' || r == ',' }) {
+			if err := addParticipant(name, "team_scientist"); err != nil {
 				return service.ReefCheckSubmissionResult{}, translateError(err)
 			}
 		}
