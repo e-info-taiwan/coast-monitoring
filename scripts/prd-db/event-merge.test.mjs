@@ -8,3 +8,29 @@ test('merge UI presents every source, safely escapes names, and sends selected c
 test('manual numeric correction preserves zero; invalid numeric input is not posted',async()=>{const f=await setup();try{const choice=f.root.querySelector('[data-choice]');choice.value='custom';choice.onchange();const input=f.root.querySelector('[data-custom]');assert.equal(input.hidden,false);input.value='no-number';await f.root.querySelector('form').onsubmit({preventDefault(){}});assert.equal(f.posted(),null);assert.equal(f.root.querySelector('[data-merge-error]').hidden,false);input.value='0';await f.root.querySelector('form').onsubmit({preventDefault(){}});assert.equal(Object.values(f.posted().body.resolutions)[0],0)}finally{f.dom.window.close()}})
 test('merger cannot use confirmation control; another admin can confirm the loaded version',async()=>{for(const allowed of [false,true]){const r=fixture();r.event.review_status='merged';r.can_confirm=allowed;const f=await setup(r);try{assert.equal(f.root.querySelector('[data-confirm-merge]').disabled,!allowed);if(allowed){await f.root.querySelector('[data-confirm-merge]').onclick();assert.equal(f.posted().path,'/admin/reef-check-data/events/4/confirm');assert.deepEqual(f.posted().body,{version:'v1'})}}finally{f.dom.window.close()}}})
 test('stale review errors keep resolutions and preserve confirmation permission',async()=>{const r=fixture();r.event.review_status='merged';r.can_confirm=false;const f=await setup(r,true);try{f.root.querySelector('[data-choice]').value='0';await f.root.querySelector('form').onsubmit({preventDefault(){}});assert.equal(f.root.querySelector('[data-choice]').value,'0');assert.equal(f.root.querySelector('[data-confirm-merge]').disabled,true);assert.match(f.root.querySelector('[data-merge-error]').textContent,/重新載入/)}finally{f.dom.window.close()}})
+
+test('diff source buttons preview and submit zero or missing values without coercion',async()=>{
+ const review=fixture();review.fields[0].choices[1].value=null
+ const f=await setup(review)
+ try {
+  const buttons=f.root.querySelectorAll('[data-pick]')
+  buttons[0].click()
+  assert.equal(buttons[0].getAttribute('aria-pressed'),'true')
+  assert.equal(f.root.querySelector('[data-result]').textContent,'0')
+  assert.match(f.root.querySelector('[data-resolution-progress]').textContent,/1 \/ 1/)
+  assert.ok(buttons[1].closest('article').classList.contains('is-excluded'))
+  buttons[1].click()
+  assert.equal(buttons[0].getAttribute('aria-pressed'),'false')
+  assert.equal(f.root.querySelector('[data-result]').textContent,'未記錄')
+  await f.root.querySelector('form').onsubmit({preventDefault(){}})
+  assert.equal(Object.values(f.posted().body.resolutions)[0],null)
+ }finally{f.dom.window.close()}
+})
+
+test('diff does not submit unresolved fields and restores previous manual resolutions',async()=>{
+ const f=await setup()
+ try{await f.root.querySelector('form').onsubmit({preventDefault(){}});assert.equal(f.posted(),null);assert.equal(f.root.querySelector('[data-merge-error]').hidden,false)}finally{f.dom.window.close()}
+ const review=fixture();review.event.review_status='merged';review.history=[{action:'merge',resolutions:{[review.fields[0].path]:8}}]
+ const restored=await setup(review)
+ try{assert.equal(restored.root.querySelector('[data-choice]').value,'custom');assert.equal(restored.root.querySelector('[data-custom]').value,'8');assert.equal(restored.root.querySelector('[data-result]').textContent,'8');const input=restored.root.querySelector('[data-custom]');input.value='0';input.oninput();assert.equal(restored.root.querySelector('[data-result]').textContent,'0')}finally{restored.dom.window.close()}
+})

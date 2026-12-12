@@ -208,7 +208,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
           <td>${number(e.depth_m)} m</td>
           <td><div class="rd-tags">${e.methods.map(m => `<span>${esc(methods[m] || m)}</span>`).join("")}</div></td>
           <td>${e.publication_status==="published"&&!e.submission_count&&!e.has_working_result?"正式版本":esc(({pending:"待合併",merged:"已合併",confirmed:"確定"})[e.review_status]||"待合併")} · ${esc(({published:"已發布",draft:"草稿",archived:"封存"})[e.publication_status]||"草稿")}<small>${e.submission_count||0} 份待處理紀錄</small></td>
-          <td>${onReviewEvent?`<button class="primary-button" data-review-event="${e.id}" data-review-action="${e.publication_status==="published"&&!e.submission_count?"edit":"review"}">${e.publication_status==="published"?(e.submission_count?"處理修改草稿":"修改"):e.review_status==="merged"?"確認":e.review_status==="confirmed"?"發布":"合併與審核"}</button> `:""}<button class="tiny-button" data-event="${e.id}" aria-label="查看 ${esc(e.event_id)}">查看</button></td>
+          <td class="rd-event-actions">${onReviewEvent?`<button class="primary-button rd-event-action" data-review-event="${e.id}" data-review-action="${e.publication_status==="published"&&!e.submission_count?"edit":"review"}">${e.publication_status==="published"?(e.submission_count?"處理修改草稿":"修改"):e.review_status==="merged"?"確認":e.review_status==="confirmed"?"發布":"合併與審核"}</button> `:""}<button class="tiny-button rd-event-action" data-event="${e.id}" aria-label="查看 ${esc(e.event_id)}">查看</button></td>
         </tr>`).join("")) : '<div class="empty-state">沒有符合條件的場次。</div>'}
       <div class="rd-pagination">
         <button class="tiny-button" id="rd-prev" ${s.page === 0 ? "disabled" : ""}>上一頁</button>

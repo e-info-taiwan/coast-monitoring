@@ -43,8 +43,21 @@ export async function mountEventMerge(root, eventID, apiFetch, onChanged, option
    <details><summary>合併與確認歷程</summary>${(review.history||[]).map(h=>`<p>${escape(h.action==="merge"?"合併":"確認")} · ${escape(h.actor_name)} · ${escape(h.created_at)} · 來源紀錄：${escape((h.submission_ids||[]).join("、"))}</p>${Object.entries(h.resolutions||{}).map(([p,v])=>`<p>${escape(pathLabel(p))} → ${escape(valueLabel(v))}</p>`).join("")}`).join("")||"尚無審核紀錄"}</details>
    <p>不同項目自動整合；記錄者姓名合併保留。相同項目數值不同時，請逐項決定採用結果。空白、未記錄與 0 視為不同值。</p>
    <form data-merge-form>
-    <div style="overflow:auto"><table class="data-table"><thead><tr><th>差異欄位</th><th>各份紀錄</th><th>採用結果</th></tr></thead><tbody>${conflicts.map((f,i)=>`<tr><td>${escape(pathLabel(f.path))}</td><td>${f.choices.map(c=>`<p><strong>${escape(contributors.get(c.submission_id))}</strong>：${escape(valueLabel(c.value))}</p>`).join("")}</td><td><select aria-label="${escape(pathLabel(f.path))} 採用結果" data-choice="${i}" required><option value="">請選擇</option>${f.choices.map((c,j)=>`<option value="${j}">${c.submission_id===0?"採用場次共用資訊":"採用 #"+c.submission_id}：${escape(valueLabel(c.value))}</option>`).join("")}<option value="custom">人工修正</option></select><textarea data-custom="${i}" aria-label="人工修正 ${escape(pathLabel(f.path))}" placeholder='輸入修正值；留空表示未記錄' hidden></textarea></td></tr>`).join("")}</tbody></table></div>
-    ${!conflicts.length?'<p>目前沒有需要人工處理的差異。</p>':""}
+    <section class="merge-diff" aria-label="觀測資料差異比較">
+     <div class="merge-diff-toolbar"><strong>差異比較</strong><span data-resolution-progress role="status">已處理 0 / ${conflicts.length} 個差異</span></div>
+     <p class="merge-diff-help">並排比較來源紀錄，點選「採用此資料」。綠色表示採用、紅色表示未採用；也可人工修正。</p>
+     ${conflicts.map((f,i)=>`<section class="merge-diff-file" data-diff="${i}" aria-labelledby="merge-field-${i}">
+      <header class="merge-diff-heading"><h4 id="merge-field-${i}">${escape(pathLabel(f.path))}</h4><span data-resolution-state>待選擇</span></header>
+      <div class="merge-diff-sources">${f.choices.map((c,j)=>`<article class="merge-diff-source" data-source-choice="${j}">
+       <div class="merge-diff-source-heading"><strong>${escape(contributors.get(c.submission_id)||`#${c.submission_id}`)}</strong><button type="button" class="tiny-button" data-pick="${i}" data-value="${j}" aria-pressed="false" aria-label="${escape(pathLabel(f.path))}：採用 ${escape(contributors.get(c.submission_id)||`#${c.submission_id}`)} 的資料">採用此資料</button></div>
+       <div class="merge-diff-line"><span class="merge-diff-sign" aria-hidden="true">·</span><pre>${escape(valueLabel(c.value))}</pre></div>
+      </article>`).join("")}</div>
+      <div class="merge-diff-resolution"><label>採用結果<select aria-label="${escape(pathLabel(f.path))} 採用結果" data-choice="${i}" required><option value="">請選擇</option>${f.choices.map((c,j)=>`<option value="${j}">${c.submission_id===0?"採用場次共用資訊":"採用 #"+c.submission_id}：${escape(valueLabel(c.value))}</option>`).join("")}<option value="custom">人工修正</option></select></label><textarea data-custom="${i}" aria-label="人工修正 ${escape(pathLabel(f.path))}" placeholder="輸入修正值；留空表示未記錄" hidden></textarea>
+       <div class="merge-diff-result" data-result-row hidden><span class="merge-diff-sign" aria-hidden="true">+</span><strong>合併結果</strong><output data-result></output></div>
+      </div>
+     </section>`).join("")}
+     ${!conflicts.length?'<p class="merge-diff-empty">✓ 目前沒有需要人工處理的差異，可直接儲存合併結果。</p>':""}
+    </section>
     <details><summary>查看所有自動整合欄位</summary><table class="data-table"><tbody>${review.fields.filter(f=>!f.conflict).map(f=>`<tr><td>${escape(pathLabel(f.path))}</td><td>${escape(valueLabel(f.choices[0].value))}</td></tr>`).join("")}</tbody></table></details>
     <p data-merge-error role="alert" class="pc-form-error" hidden></p>
     <button type="submit" class="primary-button" ${!review.submissions.length?'disabled':""}>${e.review_status==="pending"?"儲存合併結果":"重新合併（需要重新確認）"}</button>
@@ -56,12 +69,31 @@ export async function mountEventMerge(root, eventID, apiFetch, onChanged, option
   root.querySelector('[data-start-edit]').onclick=async()=>{try{const result=await apiFetch(`/admin/reef-check-data/events/${eventID}/edit`,{method:'POST',body:{version:review.version}});await mountEventMerge(root,eventID,apiFetch,onChanged,{...options,startEdit:false,editing:result.submission_id})}catch(e){host.textContent=e.message}}
   root.querySelectorAll('[data-edit-source]').forEach(button=>button.onclick=()=>editSource(button.dataset.editSource))
   if(options.editing)editSource(options.editing)
-  root.querySelectorAll("[data-choice]").forEach(select=>select.onchange=()=>{const input=root.querySelector(`[data-custom="${select.dataset.choice}"]`);input.hidden=select.value!=="custom";input.required=false})
+  function updateDiff(select) {
+   const index=select.dataset.choice, value=select.value, custom=value==="custom"
+   const input=root.querySelector(`[data-custom="${index}"]`), card=root.querySelector(`[data-diff="${index}"]`)
+   input.hidden=!custom
+   card.classList.toggle("is-resolved",value!=="")
+   card.querySelector('[data-resolution-state]').textContent=value===""?"待選擇":custom?"人工修正":"已選擇"
+   card.querySelectorAll('[data-source-choice]').forEach(source=>{
+    const selected=value!==""&&!custom&&source.dataset.sourceChoice===value
+    source.classList.toggle('is-selected',selected)
+    source.classList.toggle('is-excluded',value!==""&&!selected)
+    source.querySelector('.merge-diff-sign').textContent=value===""?'·':selected?'+':'−'
+    const button=source.querySelector('[data-pick]');button.setAttribute('aria-pressed',String(selected));button.textContent=selected?'✓ 已採用':'採用此資料'
+   })
+   card.querySelector('[data-result-row]').hidden=value===''
+   card.querySelector('[data-result]').textContent=value===''?'':custom?(input.value.trim()===''?'未記錄':input.value):valueLabel(conflicts[Number(index)].choices[Number(value)].value)
+   const resolved=[...root.querySelectorAll('[data-choice]')].filter(s=>s.value!=='').length
+   root.querySelector('[data-resolution-progress]').textContent=`已處理 ${resolved} / ${conflicts.length} 個差異`
+  }
+  root.querySelectorAll('[data-choice]').forEach(select=>{select.onchange=()=>updateDiff(select);root.querySelector(`[data-custom="${select.dataset.choice}"]`).oninput=()=>updateDiff(select)})
+  root.querySelectorAll('[data-pick]').forEach(button=>button.onclick=()=>{const select=root.querySelector(`[data-choice="${button.dataset.pick}"]`);select.value=button.dataset.value;updateDiff(select)})
   const latest=(review.history||[]).find(h=>h.action==="merge")
-  if(latest && e.review_status!=="pending")conflicts.forEach((f,i)=>{if(!Object.hasOwn(latest.resolutions||{},f.path))return;const value=latest.resolutions[f.path];const index=f.choices.findIndex(c=>JSON.stringify(c.value)===JSON.stringify(value));const select=root.querySelector(`[data-choice="${i}"]`);select.value=index<0?"custom":String(index);select.onchange();if(index<0)root.querySelector(`[data-custom="${i}"]`).value=value===null?"":String(value)})
+  if(latest && e.review_status!=="pending")conflicts.forEach((f,i)=>{if(!Object.hasOwn(latest.resolutions||{},f.path))return;const value=latest.resolutions[f.path];const index=f.choices.findIndex(c=>JSON.stringify(c.value)===JSON.stringify(value));const select=root.querySelector(`[data-choice="${i}"]`);select.value=index<0?"custom":String(index);if(index<0)root.querySelector(`[data-custom="${i}"]`).value=value===null?"":String(value);select.onchange()})
   const form=root.querySelector("[data-merge-form]")
   async function save(action,body){const buttons=[...form.querySelectorAll("button")];const disabled=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);const error=root.querySelector("[data-merge-error]");error.hidden=true;try{await apiFetch(`/admin/reef-check-data/events/${eventID}/${action}`,{method:"POST",body});await onChanged()}catch(e){error.textContent=e.message||"儲存失敗，請重新載入後再試。";error.hidden=false;buttons.forEach((b,i)=>b.disabled=disabled[i])}}
-  form.onsubmit=async ev=>{ev.preventDefault();const resolutions={};try{conflicts.forEach((f,i)=>{const selected=root.querySelector(`[data-choice="${i}"]`).value;resolutions[f.path]=selected==="custom"?manualValue(f,root.querySelector(`[data-custom="${i}"]`).value):f.choices[Number(selected)].value})}catch{const error=root.querySelector("[data-merge-error]");error.textContent="請檢查人工修正值：數值欄位需填數字；是非欄位請填「是」或「否」。";error.hidden=false;return}await save("merge",{version:review.version,resolutions})}
+  form.onsubmit=async ev=>{ev.preventDefault();const resolutions={};try{conflicts.forEach((f,i)=>{const selected=root.querySelector(`[data-choice="${i}"]`).value;if(selected==="")throw Error("尚有未處理的差異");resolutions[f.path]=selected==="custom"?manualValue(f,root.querySelector(`[data-custom="${i}"]`).value):f.choices[Number(selected)].value})}catch{const error=root.querySelector("[data-merge-error]");error.textContent="請完成所有差異選擇，並檢查人工修正值：數值欄位需填數字；是非欄位請填「是」或「否」。";error.hidden=false;return}await save("merge",{version:review.version,resolutions})}
   const confirm=root.querySelector("[data-confirm-merge]");if(confirm){confirm.disabled=!review.can_confirm;confirm.onclick=()=>save("confirm",{version:review.version})}
  }catch(error){root.innerHTML=`<p class="pc-form-error" role="alert">${escape(error.message)}</p>`}
 }
