@@ -10,15 +10,16 @@ test('newly generated activity code remains visible above form after list refres
  Object.assign(globalThis,{window:dom.window,document:dom.window.document,FormData:dom.window.FormData})
  const panel=document.querySelector('main'),body=document.querySelector('aside');let saved=null
  const app=createPublicContent({notify(){},drawer:{open(o){body.innerHTML=o.html;o.bind(body)}},apiFetch:async(path,opts)=>{
-  if(path==='/admin/sites')return [{id:1,name_zh:'合界'}]
+  if(path==='/admin/sites')return [{id:1,name_zh:'合界',reef_location_id:1}]
+  if(path==='/admin/reef-locations')return [{id:1,name:'合界'}]
   if(opts?.method){saved={id:77,entry_config_id:9,publication_status:'draft',updated_at:'v1',data:opts.body.data};return {...saved,...(opts.method==='POST'?{entry_code:'TEST-CODE-77'}:{})}}
   return saved?[saved]:[]
  }})
  try {
   app.render(panel,'activity');await new Promise(resolve=>setTimeout(resolve,0))
   panel.querySelector('[data-pc="new"]').click();await new Promise(resolve=>setTimeout(resolve,0))
-  let form=body.querySelector('form');form.elements.title.value='測試活動';form.elements.entry_enabled.value='true';form.querySelector('[name=site_ids]').checked=true
-  form.elements.start_at.value='2026-11-06T09:00';form.elements.end_at.value='2026-11-06T12:00'
+  let form=body.querySelector('form');form.elements.title.value='測試活動';form.elements.entry_enabled.value='true';form.elements.reef_location_id.value='1';form.elements.reef_location_id.dispatchEvent(new dom.window.Event('change'));form.elements.site_ids.value='1'
+  form.elements.start_at_date.value='2026-11-06';form.elements.start_at_time.value='09:00';form.elements.end_at_date.value='2026-11-06';form.elements.end_at_time.value='12:00'
   await form.onsubmit({preventDefault(){}});await new Promise(resolve=>setTimeout(resolve,0))
   assert.equal(body.querySelector('.pc-entry-code output').textContent,'TEST-CODE-77')
   assert.ok(body.querySelector('.pc-entry-code').compareDocumentPosition(body.querySelector('form')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING)

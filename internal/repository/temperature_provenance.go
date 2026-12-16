@@ -26,7 +26,7 @@ func resolveEventTemperature(ctx context.Context, db DBTX, station *string, date
 		s := "manual"
 		return eventTemperature{Value: value, Source: &s, FetchedAt: &now}, nil
 	}
-	if station == nil || *station == "" {
+	if source != "automatic" || station == nil || *station == "" {
 		return result, nil
 	}
 	eventTime = strings.ReplaceAll(eventTime, "-", ":")

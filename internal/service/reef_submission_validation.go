@@ -3,7 +3,6 @@ package service
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
 // Normalize only the explicitly identified new field-entry contract. Historical
@@ -26,9 +25,11 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 	if s.Event.SiteID <= 0 {
 		return bad("請選擇正式樣點")
 	}
-	if _, err := time.Parse("15:04", strings.ReplaceAll(s.Event.EventTime, "-", ":")); err != nil {
-		return bad("請填開始時間 HH:MM")
+	normalizedTime, err := NormalizeReefEventTime(s.Event.EventTime)
+	if err != nil {
+		return err
 	}
+	s.Event.EventTime = normalizedTime
 	classified := map[string]bool{}
 	methods := map[string]bool{}
 	keys := map[string]string{}

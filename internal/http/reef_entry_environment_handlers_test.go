@@ -23,7 +23,7 @@ func (f *environmentFake) EntryEnvironment(_ context.Context, in service.ReefEnt
 	station := "TEST"
 	name := "測試測站"
 	at := time.Date(2026, 11, 6, 7, 30, 0, 0, time.UTC)
-	return service.ReefEntryEnvironment{SiteID: in.SiteID, StationID: &station, StationName: &name, SeaTempC: &temp, ObservedAt: &at, Source: "cwa_reference"}, f.err
+	return service.ReefEntryEnvironment{SiteID: in.SiteID, StationID: &station, StationName: &name, AirTempC: &temp, ObservedAt: &at, Source: "cwa_codis"}, f.err
 }
 func TestEntryEnvironmentReadOnlyContract(t *testing.T) {
 	fake := &environmentFake{}
@@ -45,7 +45,7 @@ func TestEntryEnvironmentReadOnlyContract(t *testing.T) {
 		t.Fatal("activity code leaked")
 	}
 	var data service.ReefEntryEnvironment
-	if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil || data.SeaTempC == nil || *data.SeaTempC != 27 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil || data.AirTempC == nil || *data.AirTempC != 27 {
 		t.Fatalf("preview: %+v %v", data, err)
 	}
 	for _, invalid := range []string{"24:00", "12:60", "上午09:00", "9:30", "1540"} {

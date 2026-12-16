@@ -51,6 +51,7 @@ var mergeCollections = map[string][]string{
 	"belt_observations":   {"taxon_group", "taxon_name_en__lookup", "taxon_size_class__lookup", "segment"},
 	"impact_observations": {"impact_group", "impact_name_en__lookup", "impact_value_type", "segment"},
 	"mud_audit":           {"segment", "position_m"},
+	"handboard_photos":    {"id"},
 }
 
 func pointer(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1") }
@@ -99,6 +100,24 @@ func MergeFields(subs []EventSubmission) ([]MergeField, error) {
 		var obj any
 		if err := json.Unmarshal(s.Payload, &obj); err != nil {
 			return nil, err
+		}
+		// Method-specific empty metadata in another handboard is not a competing observation.
+		if object, ok := obj.(map[string]any); ok {
+			methods := map[string]bool{}
+			rows, _ := object["transects"].([]any)
+			for _, row := range rows {
+				if m, ok := row.(map[string]any); ok {
+					key, _ := m["method"].(string)
+					methods[key] = true
+				}
+			}
+			if !methods["line"] {
+				delete(object, "bleaching_mode")
+				delete(object, "rkc_bleaching_note")
+			}
+			if !methods["belt_invert"] {
+				delete(object, "other_damage_note")
+			}
 		}
 		flat := map[string]any{}
 		if err := flattenMerge(obj, "", flat); err != nil {

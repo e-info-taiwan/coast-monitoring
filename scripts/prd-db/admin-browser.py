@@ -25,7 +25,7 @@ def seed():
         raise RuntimeError("A disposable CI database is required")
     subprocess.run(["psql", DB, "-Xq", "-v", "ON_ERROR_STOP=1", "-v", "password=" + PASSWORD], input="""
         INSERT INTO users(email,name,role,password_hash) VALUES ('browser-test@example.invalid','Browser Test','admin',crypt(:'password',gen_salt('bf')));
-        INSERT INTO site(name_zh,name_en) VALUES('瀏覽器驗收站','BrowserFixture') RETURNING id AS site_id \\gset
+        INSERT INTO site(name_zh,name_en,site_code) VALUES('瀏覽器驗收站','BrowserFixture','TEST-BROWSER') RETURNING id AS site_id \\gset
         INSERT INTO survey(site_id,start_date,end_date) VALUES(:site_id,'2026-11-06','2026-11-06') RETURNING id AS survey_id \\gset
         INSERT INTO event(survey_id,event_id,survey_date,event_time,depth_m,publication_status)
         VALUES(:survey_id,'browser-member','2026-11-06','09:00',5,'published'),(:survey_id,'browser-other','2026-11-06','14:00',5,'published');
@@ -158,21 +158,9 @@ def check_substrate_board(page):
     ot_point = surface.get_by_label("表層第 3 段 61 m 底質：OT · 其他 · 手板代碼對照：10（未保存原始數字）", exact=True)
     expect(ot_point).to_have_text("10")
     expect(rows.last.locator("td").last).to_have_text("10")
-    raw_tab = page.get_by_role("tab", name="原始數字")
-    code_tab = page.get_by_role("tab", name="轉換代碼（HC／SC）")
-    expect(raw_tab).to_have_attribute("aria-selected", "true")
-    code_tab.click()
-    expect(page.get_by_role("tabpanel", name="轉換代碼（HC／SC）")).to_be_visible()
-    expect(surface.get_by_role("columnheader", name="代碼", exact=True)).to_have_count(8)
-    expect(rows.first.locator("td").nth(1)).to_have_text("RC")
-    expect(rows.first.locator("td").nth(3)).to_have_text("NA")
-    expect(rows.first.locator("td").nth(7)).to_have_text("—")
-    expect(rows.last.locator("td").last).to_have_text("OT")
-    expect(surface.get_by_text("SI(HC)", exact=True)).to_be_visible()
+    expect(page.get_by_role("tab", name="轉換代碼（HC／SC）")).to_have_count(0)
+    expect(surface.get_by_role("columnheader", name="數字", exact=True)).to_have_count(8)
     expect(down.locator("tbody td").nth(1)).to_have_text("1")
-    code_tab.press("ArrowLeft")
-    expect(raw_tab).to_be_focused()
-    expect(rows.last.locator("td").last).to_have_text("10")
     session = page.request.get(BASE + "/api/session").json()
     headers = {"X-CSRF-Token": session["csrfToken"]}
     for path in ("reef-check-data/codes", "substrate-types"):
@@ -221,8 +209,6 @@ def check_substrate_board(page):
     expect(bleaching).to_contain_text("依逐格白化標記")
     point = rows.first.locator("td").nth(1)
     expect(point).to_have_text("a已白化")
-    code_tab.click()
-    expect(point).to_have_text("HC-a已白化")
     expect(surface.get_by_text("未白化", exact=True)).to_have_count(2)
     expect(surface.get_by_text("未標記", exact=True)).to_have_count(1)
     summary = bleaching.get_by_role("region", name="穿越線白化統計")

@@ -15,6 +15,9 @@ import (
 type mergeDB struct{ DBTX }
 
 func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCheckSurveySubmission, actor *policy.User) (result service.ReefCheckSubmissionResult, err error) {
+	if len(sub.HandboardPhotos) > 8 {
+		return result, fmt.Errorf("%w: 每份填報最多 8 張手板照片", service.ErrValidation)
+	}
 	if err = sub.Validate(); err != nil {
 		return
 	}
@@ -23,10 +26,17 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		if e != nil {
 			return e
 		}
+		if e = validatePhotoScope(ctx, db, sub, a); e != nil {
+			return e
+		}
 		var survey, id int
-		var name, english, eventID string
-		if e = db.QueryRow(ctx, `SELECT name_zh,COALESCE(name_en,'') FROM site WHERE id=$1 AND is_active`, sub.Event.SiteID).Scan(&name, &english); e != nil {
+		var name, english, eventID, siteCode string
+		var siteLatitude, siteLongitude *float64
+		if e = db.QueryRow(ctx, `SELECT name_zh,COALESCE(name_en,''),COALESCE(site_code,''),latitude,longitude FROM site WHERE id=$1 AND is_active`, sub.Event.SiteID).Scan(&name, &english, &siteCode, &siteLatitude, &siteLongitude); e != nil {
 			return translateError(e)
+		}
+		if sub.EntryMetadata.Latitude == nil && sub.EntryMetadata.Longitude == nil && siteLatitude != nil && siteLongitude != nil {
+			sub.EntryMetadata.Latitude, sub.EntryMetadata.Longitude = siteLatitude, siteLongitude
 		}
 		if e = db.QueryRow(ctx, `INSERT INTO survey(site_id,start_date,end_date) VALUES($1,$2,$2) ON CONFLICT(site_id,start_date) DO UPDATE SET end_date=GREATEST(survey.end_date,EXCLUDED.end_date) RETURNING id`, sub.Event.SiteID, sub.Event.SurveyDate).Scan(&survey); e != nil {
 			return e
@@ -39,7 +49,6 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		if _, e = db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, fmt.Sprintf("%d:%s:%s:%g", sub.Event.SiteID, sub.Event.SurveyDate, tm, sub.Event.DepthM)); e != nil {
 			return e
 		}
-		eventID = fmt.Sprintf("%s_%s_%s_%gm", english, strings.ReplaceAll(sub.Event.SurveyDate, "-", "_"), strings.ReplaceAll(tm, ":", "-"), sub.Event.DepthM)
 
 		if sub.EventDBID != nil {
 			if a == nil {
@@ -47,18 +56,30 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			}
 			var existingSite int
 			var existingActivity *int
-			if e = db.QueryRow(ctx, `SELECT e.id,e.event_id,s.site_id,e.activity_id,e.survey_id FROM event e JOIN survey s ON s.id=e.survey_id WHERE e.id=$1 FOR UPDATE`, *sub.EventDBID).Scan(&id, &eventID, &existingSite, &existingActivity, &survey); e != nil {
+			var sameTank bool
+			if e = db.QueryRow(ctx, `SELECT e.id,e.event_id,s.site_id,e.activity_id,e.survey_id,(e.survey_date=$2::date AND COALESCE(NULLIF(replace(btrim(e.event_time),'-',':'),''),'na')=$3 AND e.depth_m=$4) FROM event e JOIN survey s ON s.id=e.survey_id WHERE e.id=$1 FOR UPDATE OF e`, *sub.EventDBID, sub.Event.SurveyDate, tm, sub.Event.DepthM).Scan(&id, &eventID, &existingSite, &existingActivity, &survey, &sameTank); e != nil {
 				return translateError(e)
 			}
-			if existingSite != sub.Event.SiteID || existingActivity == nil || *existingActivity != a.ActivityID {
+			if !sameTank || existingSite != sub.Event.SiteID || existingActivity == nil || *existingActivity != a.ActivityID {
 				return fmt.Errorf("%w: 場次不屬於此活動或樣點", service.ErrValidation)
 			}
 		} else {
-			e = db.QueryRow(ctx, `SELECT id,event_id FROM event WHERE survey_id=$1 AND survey_date=$2 AND replace(event_time,'-',':')=$3 AND depth_m=$4 FOR UPDATE`, survey, sub.Event.SurveyDate, tm, sub.Event.DepthM).Scan(&id, &eventID)
+			var matches int
+			if e = db.QueryRow(ctx, `SELECT count(*) FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1 AND e.survey_date=$2 AND COALESCE(NULLIF(replace(btrim(e.event_time),'-',':'),''),'na')=$3 AND e.depth_m=$4`, sub.Event.SiteID, sub.Event.SurveyDate, tm, sub.Event.DepthM).Scan(&matches); e != nil {
+				return e
+			}
+			if matches > 1 {
+				return fmt.Errorf("%w: 此氣瓶已有重複場次，請由管理員核對歸屬", service.ErrConflict)
+			}
+			e = db.QueryRow(ctx, `SELECT e.id,e.event_id,e.survey_id FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1 AND e.survey_date=$2 AND COALESCE(NULLIF(replace(btrim(e.event_time),'-',':'),''),'na')=$3 AND e.depth_m=$4 FOR UPDATE OF e`, sub.Event.SiteID, sub.Event.SurveyDate, tm, sub.Event.DepthM).Scan(&id, &eventID, &survey)
 			if e != nil && translateError(e) != service.ErrNotFound {
 				return e
 			}
 			if id == 0 {
+				eventID, e = service.ReefEventID(siteCode, sub.Event.SurveyDate, tm, sub.Event.DepthM)
+				if e != nil {
+					return e
+				}
 				if e = db.QueryRow(ctx, `INSERT INTO event(survey_id,event_id,survey_date,event_time,depth_m,cwa_station_id) VALUES($1,$2,$3,$4,$5,COALESCE($6,(SELECT cwa_station_id FROM site WHERE id=$7))) RETURNING id,event_id`, survey, eventID, sub.Event.SurveyDate, tm, sub.Event.DepthM, sub.Event.CWAStationID, sub.Event.SiteID).Scan(&id, &eventID); e != nil {
 					return translateError(e)
 				}
@@ -102,15 +123,18 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		if e = db.QueryRow(ctx, `INSERT INTO event_submission(event_id,submitted_by,recorder_names,payload,generation) SELECT $1,$2,$3,$4,submission_generation FROM event WHERE id=$1 RETURNING id`, id, actorID, names, raw).Scan(&sid); e != nil {
 			return e
 		}
-		if e = resetEventReview(ctx, db, id); e != nil {
+		if e = invalidateWorkingResult(ctx, db, id); e != nil {
 			return e
 		}
-		var publication string
-		if e = db.QueryRow(ctx, `SELECT publication_status FROM event WHERE id=$1`, id).Scan(&publication); e != nil {
+		if e = autoMergeEvent(ctx, db, id); e != nil {
+			return e
+		}
+		var publication, reviewStatus string
+		if e = db.QueryRow(ctx, `SELECT publication_status,review_status FROM event WHERE id=$1`, id).Scan(&publication, &reviewStatus); e != nil {
 			return e
 		}
 
-		result = service.ReefCheckSubmissionResult{SubmissionID: sid, EventDBID: id, EventID: eventID, SurveyDBID: survey, Status: "saved", ReviewStatus: "pending", PublicationStatus: publication, ReceiptID: fmt.Sprintf("RC-S-%d", sid), SiteNameZH: name, SiteNameEN: english, SurveyDate: sub.Event.SurveyDate, EventTime: tm, DepthM: sub.Event.DepthM, SavedAt: time.Now().UTC().Format(time.RFC3339)}
+		result = service.ReefCheckSubmissionResult{SubmissionID: sid, EventDBID: id, EventID: eventID, SurveyDBID: survey, Status: "saved", ReviewStatus: reviewStatus, PublicationStatus: publication, ReceiptID: fmt.Sprintf("RC-S-%d", sid), SiteNameZH: name, SiteNameEN: english, SurveyDate: sub.Event.SurveyDate, EventTime: tm, DepthM: sub.Event.DepthM, SavedAt: time.Now().UTC().Format(time.RFC3339)}
 		for _, t := range sub.Transects {
 			result.Methods = append(result.Methods, t.Method)
 		}
@@ -169,7 +193,10 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 			f.Choices = append([]service.MergeChoice{{SubmissionID: 0, Value: baseline}}, f.Choices...)
 		}
 	}
-	out.History, err = jsonRows[json.RawMessage](ctx, r.db, `SELECT jsonb_build_object('id',a.id,'action',a.action,'actor_name',u.name,'created_at',a.created_at,'submission_ids',a.submission_ids,'resolutions',a.resolutions) FROM event_merge_audit a JOIN users u ON u.id=a.actor_id WHERE event_id=$1 ORDER BY a.id DESC`, id)
+	out.History, err = jsonRows[json.RawMessage](ctx, r.db, `SELECT data FROM (
+ SELECT a.created_at,jsonb_build_object('id',a.id,'action',a.action,'actor_name',u.name,'created_at',a.created_at,'submission_ids',a.submission_ids,'resolutions',a.resolutions,'result',a.result) data FROM event_merge_audit a JOIN users u ON u.id=a.actor_id WHERE event_id=$1
+ UNION ALL SELECT x.created_at,jsonb_build_object('id',x.id,'action',CASE WHEN x.supersedes_id IS NULL THEN 'submit' ELSE 'edit' END,'actor_name',COALESCE(u.name,array_to_string(x.recorder_names,'、'),'未記錄'),'created_at',x.created_at,'submission_ids',jsonb_build_array(x.id),'supersedes_id',x.supersedes_id,'result',x.payload) FROM event_submission x LEFT JOIN users u ON u.id=x.submitted_by WHERE event_id=$1
+ ) history ORDER BY created_at DESC`, id)
 	if err != nil {
 		return
 	}

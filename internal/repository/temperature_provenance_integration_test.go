@@ -46,12 +46,17 @@ func TestTemperatureProvenanceAndManualStationPreservation(t *testing.T) {
 	if site.CWAStationID == nil || *site.CWAStationID != station || site.CWAStationSource != "manual" {
 		t.Fatal("unrelated update replaced station", site)
 	}
-	auto, err := resolveEventTemperature(ctx, tx, &station, "2026-01-01", "09:30", nil, "")
+	absent, err := resolveEventTemperature(ctx, tx, &station, "2026-01-01", "09:30", nil, "")
+	must(err)
+	if absent.Value != nil {
+		t.Fatal("new entry silently filled sea temperature")
+	}
+	auto, err := resolveEventTemperature(ctx, tx, &station, "2026-01-01", "09:30", nil, "automatic")
 	must(err)
 	if auto.Value == nil || *auto.Value != 24.5 || auto.Source == nil || *auto.Source != "automatic" || auto.ObservedAt == nil || auto.FetchedAt == nil {
 		t.Fatal(auto)
 	}
-	missing, err := resolveEventTemperature(ctx, tx, &station, "2026-01-03", "09:30", nil, "")
+	missing, err := resolveEventTemperature(ctx, tx, &station, "2026-01-03", "09:30", nil, "automatic")
 	must(err)
 	if missing.Value != nil {
 		t.Fatal("used other date")

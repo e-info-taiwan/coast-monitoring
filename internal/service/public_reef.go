@@ -10,6 +10,7 @@ import (
 )
 
 type PublicReefFilter struct {
+	SiteID       int       `json:"site_id,omitempty"`
 	GroupID      int       `json:"group_id"`
 	BBox         []float64 `json:"bbox"`
 	Method       string    `json:"method"`

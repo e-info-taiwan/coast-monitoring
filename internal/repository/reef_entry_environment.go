@@ -1,41 +1,86 @@
 package repository
 
 import (
-	"context"
-	"fmt"
-	"time"
-
 	"coast-monitoring/internal/service"
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/jackc/pgx/v5"
+	"math"
+	"time"
 )
 
-// Read-only preview of the same cached CWA observation used at submission.
-// Never scrapes/backfills or changes site station assignments on a volunteer request.
 func (r ReefDataRepository) EntryEnvironment(ctx context.Context, in service.ReefEntryEnvironmentInput) (service.ReefEntryEnvironment, error) {
-	out := service.ReefEntryEnvironment{SiteID: in.SiteID, Source: "cwa_reference"}
 	if err := in.Validate(); err != nil {
-		return out, err
+		return service.ReefEntryEnvironment{}, err
 	}
 	activity, err := r.VerifyActivity(ctx, in.ActivityCode)
 	if err != nil {
-		return out, err
+		return service.ReefEntryEnvironment{}, err
 	}
 	if !activity.Allows(in.SiteID, in.SurveyDate, time.Now()) {
-		return out, fmt.Errorf("%w: 樣點或日期不在活動範圍", service.ErrValidation)
+		return service.ReefEntryEnvironment{}, fmt.Errorf("%w: 樣點或日期不在活動範圍", service.ErrValidation)
 	}
-	if err = r.db.QueryRow(ctx, `SELECT s.cwa_station_id,c.name_zh FROM site s LEFT JOIN cwa_marine_station c ON c.id=s.cwa_station_id WHERE s.id=$1 AND s.is_active`, in.SiteID).Scan(&out.StationID, &out.StationName); err != nil {
+	return r.AirEnvironment(ctx, in.SiteID, in.SurveyDate, in.EventTime)
+}
+func (r ReefDataRepository) AirEnvironment(ctx context.Context, site int, date, eventTime string) (out service.ReefEntryEnvironment, err error) {
+	out = service.ReefEntryEnvironment{SiteID: site, Source: "cwa_codis"}
+	if _, err = time.Parse("2006-01-02", date); err != nil {
+		return out, service.ErrValidation
+	}
+	tm, e := service.NormalizeReefEventTime(eventTime)
+	if e != nil {
+		return out, e
+	}
+	var stationType *string
+	if err = r.db.QueryRow(ctx, `SELECT s.cwa_air_station_id,c.name_zh,c.station_type FROM site s LEFT JOIN cwa_air_station c ON c.id=s.cwa_air_station_id WHERE s.id=$1 AND s.is_active`, site).Scan(&out.StationID, &out.StationName, &stationType); err != nil {
 		return out, translateError(err)
 	}
-	if out.StationID == nil || *out.StationID == "" {
-		out.Message = "此樣點尚未設定氣象署測站，請依手板填寫實測水溫。"
+	if out.StationID == nil {
+		out.Message = "此樣點尚未配對氣溫測站，請手動填寫氣溫。"
 		return out, nil
 	}
-	value, err := resolveEventTemperature(ctx, r.db, out.StationID, in.SurveyDate, in.EventTime, nil, "automatic")
-	if err != nil {
+	if tm == "na" {
+		out.Message = "未記錄開始時間，無法選取對應時刻氣溫；請手動填寫。"
+		return out, nil
+	}
+	var raw []byte
+	err = r.db.QueryRow(ctx, `SELECT observations FROM cwa_air_daily_cache WHERE station_id=$1 AND observed_date=$2::date AND fetched_at>clock_timestamp()-interval '1 hour'`, *out.StationID, date).Scan(&raw)
+	if err == pgx.ErrNoRows {
+		rows, e := service.FetchCWAAir(ctx, nil, *out.StationID, *stationType, date)
+		if e != nil {
+			return out, fmt.Errorf("氣溫查詢失敗: %w", e)
+		}
+		raw, e = json.Marshal(rows)
+		if e != nil {
+			return out, e
+		}
+		if _, e = r.db.Exec(ctx, `INSERT INTO cwa_air_daily_cache(station_id,observed_date,observations) VALUES($1,$2,$3) ON CONFLICT(station_id,observed_date) DO UPDATE SET observations=EXCLUDED.observations,fetched_at=clock_timestamp()`, *out.StationID, date, raw); e != nil {
+			return out, e
+		}
+	} else if err != nil {
 		return out, err
 	}
-	out.SeaTempC, out.ObservedAt = value.Value, value.ObservedAt
-	if out.SeaTempC == nil {
-		out.Message = "此測站在調查當日沒有可用海溫，請依手板填寫；不改用其他日期。"
+	var rows []service.AirObservation
+	if err = json.Unmarshal(raw, &rows); err != nil {
+		return out, err
+	}
+	target, _ := time.Parse(time.RFC3339, date+"T"+tm+":00+08:00")
+	// Do not silently substitute a distant observation when hourly data is missing.
+	closest := 61.0
+	for _, row := range rows {
+		delta := math.Abs(row.ObservedAt.Sub(target).Minutes())
+		if delta < closest {
+			closest = delta
+			value, at := row.Temperature, row.ObservedAt
+			out.AirTempC = &value
+			out.ObservedAt = &at
+		}
+	}
+	if out.AirTempC == nil {
+		out.Message = "當日開始時間前後一小時內沒有可用氣溫，請手動填寫。"
+	} else {
+		out.Message = "已取得開始時間附近的氣象署氣溫；手動填寫值優先。"
 	}
 	return out, nil
 }

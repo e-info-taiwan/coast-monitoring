@@ -16,7 +16,7 @@ func (r ReefDataRepository) PublicSites(ctx context.Context, f service.PublicRee
 	if f.BBox == nil {
 		f.BBox = []float64{}
 	}
-	rows, err := r.db.Query(ctx, `SELECT jsonb_build_object('id',p.id,'slug',p.id::text,'name_zh',p.name_zh,'name_en',p.name_en,'region',p.region,'county',p.county,'location',p.location,'latitude',p.latitude,'longitude',p.longitude,'event_count',count(DISTINCT e.id),'survey_count',count(DISTINCT s.id),'first_survey_date',min(e.survey_date),'latest_survey_date',max(e.survey_date),'data_updated_at',max(e.updated_at))
+	rows, err := r.db.Query(ctx, `SELECT jsonb_build_object('id',p.id,'slug',p.id::text,'name_zh',p.name_zh,'name_en',p.name_en,'site_code',p.site_code,'reef_location_id',p.reef_location_id,'reef_location_name',(SELECT name FROM reef_location WHERE id=p.reef_location_id),'region',p.region,'county',p.county,'location',p.location,'latitude',p.latitude,'longitude',p.longitude,'event_count',count(DISTINCT e.id),'survey_count',count(DISTINCT s.id),'first_survey_date',min(e.survey_date),'latest_survey_date',max(e.survey_date),'data_updated_at',max(e.updated_at))
  FROM site p JOIN survey s ON s.site_id=p.id JOIN event e ON e.survey_id=s.id
  WHERE p.is_active AND e.publication_status='published' AND extract(year FROM e.survey_date) BETWEEN $1 AND $2 AND ($3::numeric IS NULL OR e.depth_m=$3)
  AND ($4='' OR EXISTS(SELECT 1 FROM transect t WHERE t.event_id=e.event_id AND t.method::text=$4)) AND (cardinality($5::float8[])=0 OR (p.longitude BETWEEN ($5::float8[])[1] AND ($5::float8[])[3] AND p.latitude BETWEEN ($5::float8[])[2] AND ($5::float8[])[4])) GROUP BY p.id ORDER BY p.name_zh LIMIT 1000`, f.FromYear, f.ToYear, f.Depth, f.Method, f.BBox)
@@ -146,9 +146,12 @@ func (r ReefDataRepository) SetPublication(ctx context.Context, id int, status s
 	}
 	return reefTransaction(ctx, r.db, func(db DBTX) error {
 		var key, previous, review string
-		var hasWorking bool
-		if err := db.QueryRow(ctx, `SELECT event_id,publication_status,review_status,EXISTS(SELECT 1 FROM event_working_result w WHERE w.event_id=e.id) FROM event e WHERE id=$1 FOR UPDATE`, id).Scan(&key, &previous, &review, &hasWorking); err != nil {
+		var hasWorking, hasSubmissions bool
+		if err := db.QueryRow(ctx, `SELECT event_id,publication_status,review_status,EXISTS(SELECT 1 FROM event_working_result w WHERE w.event_id=e.id),EXISTS(SELECT 1 FROM event_submission x WHERE x.event_id=e.id AND x.generation=e.submission_generation) FROM event e WHERE id=$1 FOR UPDATE`, id).Scan(&key, &previous, &review, &hasWorking, &hasSubmissions); err != nil {
 			return translateError(err)
+		}
+		if status == "published" && hasSubmissions && !hasWorking {
+			return fmt.Errorf("%w: 草稿尚有衝突或資料不完整，請先完成合併", service.ErrValidation)
 		}
 		if status == previous && !hasWorking {
 			if status == "published" {
@@ -169,7 +172,7 @@ func (r ReefDataRepository) SetPublication(ctx context.Context, id int, status s
 				return translateError(err)
 			}
 			if !sameBase {
-				return fmt.Errorf("%w: 正式資料已變更，請重新合併及確認", service.ErrConflict)
+				return fmt.Errorf("%w: 正式資料已變更，請重新載入並合併修改", service.ErrConflict)
 			}
 			var sub service.ReefCheckSurveySubmission
 			if err := json.Unmarshal(raw, &sub); err != nil {

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestEntryEnvironmentUsesScopedSameDayStationReference(t *testing.T) {
@@ -32,27 +33,30 @@ func TestEntryEnvironmentUsesScopedSameDayStationReference(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO cwa_marine_station(id,name_zh,is_active) VALUES('ENTRY-REF','測試測站',true)`)
+	_, err = tx.Exec(ctx, `INSERT INTO cwa_air_station(id,name_zh,station_type) VALUES('ENTRY-REF','測試測站','auto_C0')`)
 	must(err)
-	_, err = tx.Exec(ctx, `INSERT INTO cwa_sea_temperature(station_id,observed_at,observed_date,sea_temp_c) VALUES('ENTRY-REF','2026-11-06T09:00:00+08:00','2026-11-06',24.5),('ENTRY-REF','2026-11-06T15:30:00+08:00','2026-11-06',27),('ENTRY-REF','2026-11-05T15:30:00+08:00','2026-11-05',26)`)
+	_, err = tx.Exec(ctx, `INSERT INTO cwa_air_daily_cache(station_id,observed_date,observations) VALUES('ENTRY-REF','2026-11-06','[{"observed_at":"2026-11-06T09:00:00+08:00","air_temperature_c":24.5},{"observed_at":"2026-11-06T15:30:00+08:00","air_temperature_c":27}]'),('ENTRY-REF','2026-11-07','[]')`)
 	must(err)
 	var site int
-	must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,latitude,longitude,cwa_station_id) VALUES('美人洞測試','EnvironmentFixture',22.35,120.38,'ENTRY-REF') RETURNING id`).Scan(&site))
+	must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,latitude,longitude,cwa_air_station_id) VALUES('美人洞測試','EnvironmentFixture',22.35,120.38,'ENTRY-REF') RETURNING id`).Scan(&site))
 	var actor uuid.UUID
 	must(tx.QueryRow(ctx, `INSERT INTO users(email,name,role) VALUES('environment@example.invalid','Fixture','admin') RETURNING id`).Scan(&actor))
 	repo := NewReefDataRepository(tx)
-	activity, err := repo.CreateActivity(ctx, service.ReefCheckActivityInput{Name: "環境測試", StartDate: "2026-11-06", EndDate: "2026-11-07", SiteIDs: []int{site}}, policy.User{ID: actor, Role: policy.RoleAdmin})
+	expiry := time.Now().Add(24 * time.Hour)
+	activity, err := repo.CreateActivity(ctx, service.ReefCheckActivityInput{Name: "環境測試", StartDate: "2026-11-06", EndDate: "2026-11-07", SiteIDs: []int{site}, ExpiresAt: &expiry}, policy.User{ID: actor, Role: policy.RoleAdmin})
 	must(err)
 	in := service.ReefEntryEnvironmentInput{ActivityCode: activity.Code, SiteID: site, SurveyDate: "2026-11-06", EventTime: "15:40"}
 	out, err := repo.EntryEnvironment(ctx, in)
 	must(err)
-	if out.SeaTempC == nil || *out.SeaTempC != 27 || out.ObservedAt == nil || out.StationName == nil || *out.StationName != "測試測站" {
+	if out.AirTempC == nil || *out.AirTempC != 27 || out.ObservedAt == nil || out.StationName == nil || *out.StationName != "測試測站" {
 		t.Fatalf("reference lost: %+v", out)
 	}
-	expected, err := resolveEventTemperature(ctx, tx, out.StationID, in.SurveyDate, in.EventTime, nil, "automatic")
-	must(err)
-	if expected.Value == nil || *expected.Value != *out.SeaTempC || !expected.ObservedAt.Equal(*out.ObservedAt) {
-		t.Fatal("preview diverged from submission")
+	missingTime := in
+	missingTime.EventTime = "na"
+	unknown, e := repo.EntryEnvironment(ctx, missingTime)
+	must(e)
+	if unknown.AirTempC != nil {
+		t.Fatal("unknown time invented a temperature")
 	}
 	sites, err := repo.ListSites(ctx)
 	must(err)
@@ -71,7 +75,7 @@ func TestEntryEnvironmentUsesScopedSameDayStationReference(t *testing.T) {
 	in.SurveyDate = "2026-11-07"
 	out, err = repo.EntryEnvironment(ctx, in)
 	must(err)
-	if out.SeaTempC != nil {
+	if out.AirTempC != nil {
 		t.Fatal("wrong day's temperature used")
 	}
 	in.SurveyDate = "2026-11-08"

@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>公開內容管理 · Coast Monitoring Admin</title>
 <meta name="robots" content="noindex">
+<script src="/admin/device-access.js"></script>
 <script>
   // 公開內容管理已整合進 /admin/ 單頁後台；保留舊網址（含 ?kind=）並轉址。
   (function () {
+    if (window.adminDeviceBlocked) return
     var kinds = ["settings", "event", "article", "activity", "development", "profile", "annotation", "chart", "audit"]
     var kind = new URLSearchParams(window.location.search).get("kind")
     if (kinds.indexOf(kind) === -1) kind = "settings"

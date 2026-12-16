@@ -197,6 +197,7 @@ func (h *PublicHandlers) Publish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PublicHandlers) Contents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if h == nil || h.Content == nil {
 		writeError(w, 503, "內容服務暫時無法使用")
 		return

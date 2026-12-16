@@ -5,15 +5,17 @@ import (
 	"coast-monitoring/internal/service"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 )
 
-func resetEventReview(ctx context.Context, db DBTX, id int) error {
+func invalidateWorkingResult(ctx context.Context, db DBTX, id int) error {
 	if _, err := db.Exec(ctx, `DELETE FROM event_working_result WHERE event_id=$1`, id); err != nil {
 		return err
 	}
-	_, err := db.Exec(ctx, `UPDATE event SET review_status='pending',merged_by=NULL,merged_at=NULL,confirmed_by=NULL,confirmed_at=NULL,review_version=review_version+1 WHERE id=$1`, id)
+	_, err := db.Exec(ctx, `UPDATE event SET review_version=review_version+1 WHERE id=$1`, id)
 	return err
 }
 func (r ReefDataRepository) StartEventEdit(ctx context.Context, id int, version string, actor policy.User) (sid int64, err error) {
@@ -21,6 +23,9 @@ func (r ReefDataRepository) StartEventEdit(ctx context.Context, id int, version 
 		return 0, service.ErrForbidden
 	}
 	err = reefTransaction(ctx, r.db, func(db DBTX) error {
+		if e := requireCurrentReviewer(ctx, db, actor); e != nil {
+			return e
+		}
 		var locked int
 		if e := db.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); e != nil {
 			return translateError(e)
@@ -33,6 +38,11 @@ func (r ReefDataRepository) StartEventEdit(ctx context.Context, id int, version 
 		if review.Version != version {
 			return service.ErrConflict
 		}
+		// Edit the one source directly; revisions preserve its original evidence.
+		if len(review.Submissions) == 1 {
+			sid = review.Submissions[0].ID
+			return nil
+		}
 		// Resume the current working source rather than duplicating it on every click.
 		for _, s := range review.Submissions {
 			if s.SourceKind == "migrated_draft" || s.SubmittedBy != nil && *s.SubmittedBy == actor.ID.String() {
@@ -40,13 +50,19 @@ func (r ReefDataRepository) StartEventEdit(ctx context.Context, id int, version 
 				return nil
 			}
 		}
+		if len(review.Submissions) > 1 {
+			return fmt.Errorf("%w: 請選擇要修改的來源草稿", service.ErrConflict)
+		}
 		if e = db.QueryRow(ctx, `INSERT INTO event_submission(event_id,generation,source_kind,submitted_by,payload,source_snapshot,recorder_names)
    SELECT e.id,e.submission_generation,CASE WHEN e.publication_status='published' THEN 'published_edit' ELSE 'admin_edit' END,$2,reef_submission_from_event(e.id),reef_submission_source_snapshot(e.id),
    COALESCE((SELECT array_agg(DISTINCT COALESCE(NULLIF(d.name_zh,''),d.name_en)) FROM transect t JOIN transect_participant tp ON tp.transect_id=t.id JOIN diver d ON d.id=tp.diver_id WHERE t.event_id=e.event_id),'{}'::text[])
    FROM event e WHERE e.id=$1 RETURNING id`, id, actor.ID).Scan(&sid); e != nil {
 			return e
 		}
-		return resetEventReview(ctx, db, id)
+		if e := invalidateWorkingResult(ctx, db, id); e != nil {
+			return e
+		}
+		return autoMergeEvent(ctx, db, id)
 	})
 	return
 }
@@ -55,6 +71,9 @@ func (r ReefDataRepository) EditEventSubmission(ctx context.Context, id int, sid
 		return service.ErrForbidden
 	}
 	return reefTransaction(ctx, r.db, func(db DBTX) error {
+		if e := requireCurrentReviewer(ctx, db, actor); e != nil {
+			return e
+		}
 		var locked int
 		if err := db.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
 			return translateError(err)
@@ -83,7 +102,7 @@ func (r ReefDataRepository) EditEventSubmission(ctx context.Context, id int, sid
 			return err
 		}
 		for path := range in.Resolutions {
-			if path == "/format" || path == "/event/site_id" || path == "/event/survey_date" || path == "/event/site_name_zh" || path == "/event/site_name_en__lookup" {
+			if strings.HasPrefix(path, "/handboard_photos/") || path == "/format" || path == "/event/site_id" || path == "/event/survey_date" || path == "/event/site_name_zh" || path == "/event/site_name_en__lookup" {
 				return fmt.Errorf("%w: 無法修改場次歸屬或來源格式", service.ErrValidation)
 			}
 		}
@@ -109,7 +128,10 @@ func (r ReefDataRepository) EditEventSubmission(ctx context.Context, id int, sid
 		if err = db.QueryRow(ctx, `INSERT INTO event_submission(event_id,generation,source_kind,submitted_by,payload,recorder_names,source_snapshot,supersedes_id) VALUES($1,$2,'admin_edit',$3,$4,$5,(SELECT source_snapshot FROM event_submission WHERE id=$6),$6) RETURNING id`, id, review.Event.SubmissionGeneration, actor.ID, raw, names, sid).Scan(&replacement); err != nil {
 			return err
 		}
-		return resetEventReview(ctx, db, id)
+		if e := invalidateWorkingResult(ctx, db, id); e != nil {
+			return e
+		}
+		return autoMergeEvent(ctx, db, id)
 	})
 }
 
@@ -248,6 +270,9 @@ func (r ReefDataRepository) MergeEvent(ctx context.Context, id int, in service.E
 		return service.ErrForbidden
 	}
 	return reefTransaction(ctx, r.db, func(db DBTX) error {
+		if e := requireCurrentReviewer(ctx, db, actor); e != nil {
+			return e
+		}
 		var locked int
 		if err := db.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
 			return translateError(err)
@@ -261,6 +286,11 @@ func (r ReefDataRepository) MergeEvent(ctx context.Context, id int, in service.E
 		}
 		if len(review.Submissions) == 0 {
 			return fmt.Errorf("%w: 尚無提交紀錄", service.ErrValidation)
+		}
+		for path := range in.Resolutions {
+			if strings.HasPrefix(path, "/handboard_photos/") {
+				return fmt.Errorf("%w: 手板照片需保留原始上傳關聯", service.ErrValidation)
+			}
 		}
 		sub, err := service.ResolveMerge(review.Fields, in.Resolutions)
 		if err != nil {
@@ -284,7 +314,7 @@ func (r ReefDataRepository) MergeEvent(ctx context.Context, id int, in service.E
 		if _, err = db.Exec(ctx, `INSERT INTO event_working_result(event_id,generation,payload,base_updated_at,submission_ids) SELECT id,submission_generation,$2,updated_at,$3 FROM event WHERE id=$1 ON CONFLICT(event_id) DO UPDATE SET generation=EXCLUDED.generation,payload=EXCLUDED.payload,base_updated_at=EXCLUDED.base_updated_at,submission_ids=EXCLUDED.submission_ids,updated_at=clock_timestamp()`, id, raw, ids); err != nil {
 			return err
 		}
-		if _, err = db.Exec(ctx, `UPDATE event SET review_status='merged',merged_by=$2,merged_at=clock_timestamp(),confirmed_by=NULL,confirmed_at=NULL,review_version=review_version+1 WHERE id=$1`, id, actor.ID); err != nil {
+		if _, err = db.Exec(ctx, `UPDATE event SET review_status=CASE WHEN review_status='pending' THEN 'merged' ELSE review_status END,merged_by=COALESCE(merged_by,$2),merged_at=COALESCE(merged_at,clock_timestamp()),review_version=review_version+1 WHERE id=$1`, id, actor.ID); err != nil {
 			return err
 		}
 		_, err = db.Exec(ctx, `INSERT INTO event_merge_audit(event_id,actor_id,action,submission_ids,resolutions,result) VALUES($1,$2,'merge',$3,$4,$5)`, id, actor.ID, ids, res, raw)
@@ -296,6 +326,9 @@ func (r ReefDataRepository) ConfirmEvent(ctx context.Context, id int, version st
 		return service.ErrForbidden
 	}
 	return reefTransaction(ctx, r.db, func(db DBTX) error {
+		if e := requireCurrentReviewer(ctx, db, actor); e != nil {
+			return e
+		}
 		var locked int
 		if err := db.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
 			return translateError(err)
@@ -357,4 +390,48 @@ func (r ReefDataRepository) SetReviewedPublication(ctx context.Context, id int, 
 		}
 		return repo.SetPublication(ctx, id, status, actor)
 	})
+}
+
+// Automatically prepare the union of compatible source records. This never counts
+// as either staff review and never writes to the currently published observations.
+func autoMergeEvent(ctx context.Context, db DBTX, id int) error {
+	review, err := (ReefDataRepository{db: mergeDB{db}}).MergeReview(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(review.Submissions) == 0 {
+		return nil
+	}
+	sub, err := service.ResolveMerge(review.Fields, nil)
+	if errors.Is(err, service.ErrValidation) {
+		return nil
+	} // Conflicts/incomplete drafts remain available for staff editing.
+	if err != nil {
+		return err
+	}
+	sub.ActivityCode = ""
+	raw, err := json.Marshal(sub)
+	if err != nil {
+		return err
+	}
+	ids := []int64{}
+	for _, s := range review.Submissions {
+		ids = append(ids, s.ID)
+	}
+	_, err = db.Exec(ctx, `INSERT INTO event_working_result(event_id,generation,payload,base_updated_at,submission_ids) SELECT id,submission_generation,$2,updated_at,$3 FROM event WHERE id=$1 ON CONFLICT(event_id) DO UPDATE SET generation=EXCLUDED.generation,payload=EXCLUDED.payload,base_updated_at=EXCLUDED.base_updated_at,submission_ids=EXCLUDED.submission_ids,updated_at=clock_timestamp()`, id, raw, ids)
+	return err
+}
+
+func requireCurrentReviewer(ctx context.Context, db DBTX, actor policy.User) error {
+	if !policy.CanUseAdminAPI(actor) {
+		return service.ErrForbidden
+	}
+	var allowed bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role='admin' AND status='active')`, actor.ID).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return service.ErrForbidden
+	}
+	return nil
 }

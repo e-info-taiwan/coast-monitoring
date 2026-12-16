@@ -9,7 +9,9 @@ import (
 func (r ReefDataRepository) listContentRows(ctx context.Context, kind string, public bool) ([]service.PublicContent, error) {
 	rows, err := r.db.Query(ctx, `SELECT id,kind,publication_status,CASE WHEN kind='development' THEN
  (SELECT d.data||jsonb_build_object('timeline',COALESCE((SELECT jsonb_agg(t.data ORDER BY t.sort_order) FROM development_case_timeline t WHERE t.case_id=d.id),'[]'::jsonb),'media',COALESCE((SELECT jsonb_agg(m.data ORDER BY m.sort_order) FROM development_case_media m WHERE m.case_id=d.id),'[]'::jsonb)) FROM development_case d WHERE d.id=public_content.id)
- ELSE data END,updated_at::text,site_id FROM public_content WHERE ($1='' OR kind=$1) AND (NOT $2 OR publication_status='published') ORDER BY COALESCE((data->>'sort_order')::int,0),CASE WHEN kind='article' THEN data->>'date' END DESC,id`, kind, public)
+ ELSE data END,updated_at::text,site_id FROM public_content WHERE ($1='' OR kind=$1) AND (NOT $2 OR publication_status='published') ORDER BY CASE WHEN kind='activity' THEN NULLIF(data->>'start_at','')::timestamptz END DESC NULLS LAST,
+ CASE WHEN kind='activity' THEN id END DESC,
+ COALESCE((data->>'sort_order')::int,0),CASE WHEN kind='article' THEN data->>'date' END DESC,id`, kind, public)
 	if err != nil {
 		return nil, err
 	}
@@ -46,9 +48,6 @@ func (r ReefDataRepository) listContentRows(ctx context.Context, kind string, pu
 	return out, rows.Err()
 }
 func (r ReefDataRepository) saveContentRow(ctx context.Context, id int, c service.PublicContentInput, actor string) (service.PublicContent, error) {
-	if err := c.Validate(); err != nil {
-		return service.PublicContent{}, err
-	}
 	raw, err := json.Marshal(c.Data)
 	if err != nil {
 		return service.PublicContent{}, err

@@ -5,9 +5,9 @@ import {JSDOM} from 'jsdom'
 
 const base=new URL('../../web/public/reef-check/',import.meta.url)
 const siteFixtures=[
- {id:1,is_active:true,region:'小琉球',name_zh:'美人洞',name_en:'MeiRenDong',latitude:22.35,longitude:120.38},
- {id:2,is_active:true,region:'北海岸',name_zh:'另一樣點',name_en:'OtherSite',latitude:25.1,longitude:121.2},
- {id:3,is_active:true,region:'其他',name_zh:'缺座標樣點',name_en:'NoCoordinates',latitude:null,longitude:null}
+ {id:1,is_active:true,region:'小琉球',name_zh:'美人洞',name_en:'MeiRenDong',site_code:'TEST-BC',latitude:22.35,longitude:120.38},
+ {id:2,is_active:true,region:'北海岸',name_zh:'另一樣點',name_en:'OtherSite',site_code:'TEST-OTHER',latitude:25.1,longitude:121.2},
+ {id:3,is_active:true,region:'其他',name_zh:'缺座標樣點',name_en:'NoCoordinates',site_code:'TEST-NOCOORD',latitude:null,longitude:null}
 ]
 function boardFixture(w){return {format:'reefcheck-web-v4',taxa:['fish','invert','rare'].flatMap(k=>w.REEF[k].map((r,i)=>({id:i+1,taxon_group:k,name_en:r[0],name_zh:r[1],size_class:r[2]||'',entry_row_id:String(r[3]??i),is_active:true,is_aggregate:false}))),impacts:w.REEF.impact.map((r,i)=>({id:i+1,impact_group:r[3],name_en:r[0],name_zh:r[1],value_type:r[2]==='count'?'level':r[2],has_raw_count:r[2]==='count',entry_row_id:String(r[4]??i),is_active:true}))}}
 function setup({debug=false,local=false}={}){
@@ -185,11 +185,12 @@ test('temperature preview shows station, Taiwan time and reference without subst
   await f.run('initApp()');f.selectSite('MeiRenDong')
   f.input('[data-time-part="hour"]','15');f.input('[data-time-part="minute"]','40');f.input('[data-time-part="minute"]','40','change')
   assert.equal(f.requests.length,1);assert.deepEqual(f.requests[0].input,{activity_code:'RC-FIXTURE',site_id:1,survey_date:'2026-11-06',event_time:'15:40'})
-  f.requests[0].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',station_name:'測試海溫站',sea_temp_c:27.2,observed_at:'2026-11-06T07:00:00Z'})});await flush()
+  f.requests[0].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',station_name:'測試氣溫站',air_temperature_c:27.2,observed_at:'2026-11-06T07:00:00Z'})});await flush()
   const panel=f.w.document.querySelector('#environment-reference')
-  assert.ok(panel.textContent.includes('27.2 °C'));assert.ok(panel.textContent.includes('測試海溫站'));assert.ok(panel.textContent.includes('15:00:00'))
+  assert.ok(panel.textContent.includes('27.2 °C'));assert.ok(panel.textContent.includes('測試氣溫站'));assert.ok(panel.textContent.includes('15:00:00'))
   assert.equal(f.w.document.querySelector('[data-meta="temperature"]').value,'')
   assert.equal(f.run('payload().transects[0].water_temp_c'),null)
+  assert.equal(f.run('payload().entry_metadata.air_temperature_c'),27.2)
   f.input('[data-meta="temperature"]','25.5');f.selectSite('OtherSite')
   assert.equal(f.run('payload().transects[0].water_temp_c'),25.5);assert.equal(f.requests.length,2)
   const css=fs.readFileSync(new URL('styles.css',base),'utf8')
@@ -202,15 +203,15 @@ test('missing station and missing same-day observation show the requested backen
  const f=setup();try{
   await f.run('initApp()');f.selectSite('MeiRenDong');f.input('[data-time-part="hour"]','15');f.input('[data-time-part="minute"]','40','change')
   const panel=()=>f.w.document.querySelector('#environment-reference'),reminder='若鄰近有測站但未抓到資料，請至後台確認樣點附近測站。'
-  f.requests[0].resolve({ok:true,json:async()=>({site_id:1,station_id:null,sea_temp_c:null,message:'舊版說明'})});await flush()
+  f.requests[0].resolve({ok:true,json:async()=>({site_id:1,station_id:null,air_temperature_c:null,message:'此樣點尚未對應氣象署測站'})});await flush()
   assert.ok(panel().textContent.includes('尚未對應氣象署測站'));assert.ok(panel().textContent.includes(reminder));assert.ok(!panel().textContent.includes('°C'))
-  const next=f.run('refreshEnvironment(true)');f.requests[1].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',station_name:'測試海溫站',sea_temp_c:null})});await next
-  assert.ok(panel().textContent.includes('調查當日沒有可用海溫'));assert.ok(panel().textContent.includes('不改用其他日期'));assert.ok(panel().textContent.includes(reminder))
+  const next=f.run('refreshEnvironment(true)');f.requests[1].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',station_name:'測試氣溫站',air_temperature_c:null})});await next
+  assert.ok(panel().textContent.includes('開始時間附近沒有可用氣溫'));assert.ok(panel().textContent.includes(reminder))
   assert.equal(f.requests[1].input.survey_date,'2026-11-06');assert.equal(f.run('state.meta.temperature'),'')
   const failed=f.run('refreshEnvironment(true)');f.requests[2].resolve({ok:false});await failed
   assert.ok(panel().textContent.includes('暫時無法取得'));assert.ok(!panel().textContent.includes('尚未對應'))
   panel().querySelector('[data-action="refresh-environment"]').click();assert.equal(f.requests.length,4)
-  f.requests[3].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',sea_temp_c:0})});await flush()
+  f.requests[3].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',air_temperature_c:0})});await flush()
   assert.ok(panel().textContent.includes('0 °C'));assert.equal(f.run('state.meta.temperature'),'')
  }finally{f.w.close()}
 })
@@ -219,18 +220,18 @@ test('preview ignores late responses after site, incomplete time or draft change
  const f=setup();try{
   await f.run('initApp()');f.selectSite('MeiRenDong');f.input('[data-time-part="hour"]','15');f.input('[data-time-part="minute"]','40','change')
   f.selectSite('OtherSite');assert.equal(f.requests.length,2)
-  f.requests[1].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',station_name:'目前測站',sea_temp_c:28})});await flush()
-  f.requests[0].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',station_name:'舊測站',sea_temp_c:21})});await flush()
+  f.requests[1].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',station_name:'目前測站',air_temperature_c:28})});await flush()
+  f.requests[0].resolve({ok:true,json:async()=>({site_id:1,station_id:'ST01',station_name:'舊測站',air_temperature_c:21})});await flush()
   assert.ok(f.w.document.querySelector('#environment-reference').textContent.includes('目前測站'));assert.ok(!f.w.document.querySelector('#environment-reference').textContent.includes('舊測站'))
   f.input('[data-time-part="minute"]','');assert.ok(!f.w.document.querySelector('#environment-reference').textContent.includes('28 °C'))
   f.input('[data-time-part="minute"]','41','change');assert.equal(f.requests.length,3)
-  f.input('[data-time-part="minute"]','');f.requests[2].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',sea_temp_c:29})});await flush()
+  f.input('[data-time-part="minute"]','');f.requests[2].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',air_temperature_c:29})});await flush()
   assert.ok(!f.w.document.querySelector('#environment-reference').textContent.includes('29 °C'))
   f.input('[data-time-part="minute"]','42','change');assert.equal(f.requests.length,4)
   f.run('state={...state,id:"another-draft",meta:{...state.meta}};render()');assert.equal(f.requests.length,5)
-  f.requests[3].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',sea_temp_c:19})});await flush()
+  f.requests[3].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',air_temperature_c:19})});await flush()
   assert.ok(!f.w.document.querySelector('#environment-reference').textContent.includes('19 °C'))
-  f.requests[4].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',sea_temp_c:26})});await flush()
+  f.requests[4].resolve({ok:true,json:async()=>({site_id:2,station_id:'ST02',air_temperature_c:26})});await flush()
   assert.ok(f.w.document.querySelector('#environment-reference').textContent.includes('26 °C'))
  }finally{f.w.close()}
 })
@@ -240,7 +241,7 @@ test('local and debug pages show an explanation but never request official refer
   const f=setup(options);try{
    await f.run('initApp()');f.selectSite('MeiRenDong');f.input('[data-time-part="hour"]','15');f.input('[data-time-part="minute"]','40','change')
    await f.run('refreshEnvironment(true)');assert.equal(f.requests.length,0)
-   assert.ok(f.w.document.querySelector('#environment-reference').textContent.includes('本機／測試模式不查詢正式海溫'))
+   assert.ok(f.w.document.querySelector('#environment-reference').textContent.includes('本機／測試模式不查詢正式氣溫'))
   }finally{f.w.close()}
  }
 })
@@ -293,7 +294,7 @@ test('known morphology codes show an actionable mode warning across entry, revie
   f.input(selector,'RD');assert.equal(f.w.document.querySelector(selector).classList.contains('invalid'),true);assert.equal(f.w.document.querySelector(selector).classList.contains('code-warning'),false)
   assert.ok(f.w.document.querySelector('#substrate-feedback-line-0').textContent.includes('未知代碼'))
   f.input(selector,'10');assert.equal(f.w.document.querySelector(selector).getAttribute('aria-invalid'),'false');assert.equal(f.w.document.querySelector('#substrate-feedback-line-0').hidden,true)
-  f.run('C.sites=[["小琉球","美人洞","MeiRenDong",1]];state.line["0"]="a";state.coralMorphology="general";Object.assign(state.meta,{site:"MeiRenDong",time:"09:30",depth:"5"});state.recorders.line="測試志工";step=3;render()')
+  f.run('C.sites=[["小琉球","美人洞","MeiRenDong",1,{site_code:"TEST-BC"}]];state.line["0"]="a";state.coralMorphology="general";Object.assign(state.meta,{site:"MeiRenDong",time:"09:30",depth:"5"});state.recorders.line="測試志工";step=3;render()')
   assert.equal(f.run('metaErrors().length'),0)
   const issueIndex=f.run('issues().findIndex(x=>x.kind==="mode")')
   assert.ok(issueIndex>=0);f.w.document.querySelector(`[data-action="issue"][data-index="${issueIndex}"]`).click()
@@ -380,7 +381,7 @@ test('legacy local marks migrate without promoting unfinished default negatives 
  }finally{f.w.close()}
 })
 
-test('both final review screens expose raw/canonical tabs without hiding them in a disclosure',()=>{
+test('both final review screens preserve original numbers and bleaching with no conversion tabs',()=>{
  const f=setup();try{
   f.run('state.coralMorphology="classified";state.linePhase="complete";points.forEach(p=>state.line[p.key]="6");state.line["0"]="1";state.healthStatus["0"]="bleached";state.ack=true;reviewMode="raw"')
   const initial=f.run('JSON.stringify({line:state.line,health:state.healthStatus,points:payload().substrate_points})')
@@ -389,13 +390,8 @@ test('both final review screens expose raw/canonical tabs without hiding them in
    const panel=f.w.document.querySelector('[data-review-line-panel]')
    assert.ok(panel);assert.equal(panel.closest('details'),null)
    assert.equal(panel.querySelector('[data-review-key="0"]>b').textContent,'1')
-   panel.querySelector('[data-action="review-mode"][data-mode="canonical"]').click()
-   const current=f.w.document.querySelector('[data-review-line-panel]')
-   assert.equal(current.querySelector('[data-review-key="0"]>b').textContent,'HC')
-   assert.equal(current.querySelector('[data-mode="canonical"]').getAttribute('aria-selected'),'true')
-   assert.equal(current.querySelector('[data-key="0"][data-action="toggle-bleach-point"]').getAttribute('aria-pressed'),'true')
-   current.querySelector('[data-action="review-mode"][data-mode="raw"]').click()
-   assert.equal(current.querySelector('[data-review-key="0"]>b').textContent,'1')
+   assert.equal(panel.querySelector('[data-action="review-mode"]'),null)
+   assert.equal(panel.querySelector('[data-key="0"][data-action="toggle-bleach-point"]').getAttribute('aria-pressed'),'true')
    assert.equal(f.run('state.ack'),true)
    assert.equal(f.run('JSON.stringify({line:state.line,health:state.healthStatus,points:payload().substrate_points})'),initial)
    assert.equal(f.w.document.querySelectorAll('[data-bleaching-summary]').length,1)
@@ -415,5 +411,57 @@ test('coral totals remain independent of bleaching marks, include morphology and
   assert.equal(f.run('payload().substrate_points.find(p=>p.position_m===2).substrate_code'),'SI(HC)')
   f.run('delete state.line["0"];render()')
   assert.equal(values('HC','total')[0],'待確認底質');assert.equal(values('HC','bleached')[0],'待確認底質')
+ }finally{f.w.close()}
+})
+
+test('event identifiers use assigned site codes, optional time, and consistent export IDs',async()=>{
+ const f=setup();try{
+  await f.run('initApp()')
+  f.run(`C.sites=[['墾丁','後壁湖花園','HouBiGarden',1,{site_code:'HBG'}]];state.meta={...fresh().meta,site:'HouBiGarden',date:'2026-10-28',time:'09:30',depth:'5'};delete state.timeInput;`)
+  assert.equal(f.run('eventId()'),'RC_20261028_HBG_0930_5')
+  assert.equal(f.run('payload().event.event_id'),'RC_20261028_HBG_0930_5')
+  assert.equal(f.run('payload().transects[0].event_id'),'RC_20261028_HBG_0930_5')
+  f.run(`state.meta.time='';`)
+  assert.equal(f.run('eventId()'),'RC_20261028_HBG_na_5')
+  assert.equal(f.run('payload().event.event_time'),'na')
+  f.run(`setTimePart('hour','9');`)
+  assert.equal(f.run('eventId()'),'')
+  assert.ok(f.run('metaErrors().some(e=>e.includes("完整"))'))
+  f.run(`setTimePart('minute','30');`)
+  assert.equal(f.run('eventId()'),'RC_20261028_HBG_0930_5')
+  f.run(`C.sites[0][2]='Renamed site';state.meta.site='Renamed site';`)
+  assert.equal(f.run('eventId()'),'RC_20261028_HBG_0930_5')
+  f.run(`delete C.sites[0][4].site_code;`)
+  assert.equal(f.run('eventId()'),'')
+  assert.ok(f.run('metaErrors().some(e=>e.includes("siteCode"))'))
+ }finally{f.w.close()}
+})
+
+test('manual air temperature including zero wins over a pending reference; stale automatic values clear on time edits',async()=>{
+ const f=setup();try{
+  await f.run('initApp()');f.selectSite('MeiRenDong');f.input('[data-time-part="hour"]','15');f.input('[data-time-part="minute"]','40','change')
+  f.input('[data-meta="airTemperature"]','0')
+  f.requests[0].resolve({ok:true,json:async()=>({station_id:'C0R880',air_temperature_c:25})});await flush()
+  assert.equal(f.run('payload().entry_metadata.air_temperature_c'),0)
+  f.input('[data-meta="airTemperature"]','');const request=f.run('refreshEnvironment(true)');f.requests[1].resolve({ok:true,json:async()=>({station_id:'C0R880',air_temperature_c:25})});await request
+  assert.equal(f.run('payload().entry_metadata.air_temperature_c'),25)
+  f.input('[data-time-part="minute"]','');assert.equal(f.run('payload().entry_metadata.air_temperature_c'),null)
+ }finally{f.w.close()}
+})
+
+test('handboard image input enables after site selection, uploads bytes and attaches scoped references',async()=>{
+ const f=setup();try{
+  await f.run('initApp()');assert.equal(f.w.document.querySelector('[data-handboard-photo]').disabled,true)
+  f.selectSite('MeiRenDong');const input=f.w.document.querySelector('[data-handboard-photo]');assert.equal(input.disabled,false)
+  f.w.URL.createObjectURL=()=> 'blob:photo-fixture';f.w.URL.revokeObjectURL=()=>{}
+  Object.defineProperty(input,'files',{value:[new f.w.File(['png fixture'],'手板.png',{type:'image/png'})]})
+  const original=f.w.fetch;let upload
+  f.w.fetch=async(path,options)=>{if(path.endsWith('/handboard-photos')){upload=options.body;return {ok:true,json:async()=>({id:'00000000-0000-4000-8000-000000000001',method:'line'})}}return original(path,options)}
+  await f.run('uploadHandboardPhoto(document.querySelector("[data-handboard-photo]"))')
+  assert.equal(upload.get('site_id'),'1');assert.equal(upload.get('method'),'line');assert.equal(upload.get('photo').name,'手板.png');assert.equal(upload.get('activity_code'),'RC-FIXTURE')
+  assert.equal(f.run('payload().handboard_photos.length'),1);assert.equal(f.run('payload().handboard_photos[0].method'),'line')
+  assert.equal(f.w.document.querySelector('#handboard-photo-panel img').getAttribute('src'),'blob:photo-fixture')
+  f.input('[data-meta="date"]','2026-11-07');f.input('[data-meta="date"]','2026-11-07','change');assert.ok(f.run('metaErrors().some(e=>e.includes("照片"))'))
+  f.w.document.querySelector('[data-action="remove-photo"]').click();assert.equal(f.run('payload().handboard_photos.length'),0)
  }finally{f.w.close()}
 })

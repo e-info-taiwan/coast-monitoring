@@ -32,7 +32,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	var site, activity int
-	if err = tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en) VALUES('Web board fixture','WebBoardFixture') RETURNING id`).Scan(&site); err != nil {
+	if err = tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Web board fixture','WebBoardFixture','TEST-WebBoardFixture') RETURNING id`).Scan(&site); err != nil {
 		t.Fatal(err)
 	}
 	code := "RC-WEB-BOARD-FIXTURE"
@@ -73,7 +73,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	}
 	export := func(clock string) service.ReefCheckSurveySubmission {
 		t.Helper()
-		in, err := json.Marshal(map[string]any{"draft_state": draft, "config": cfg, "site": map[string]any{"id": site, "name_zh": "Web board fixture", "name_en": "WebBoardFixture"}, "activity": map[string]any{"code": code}, "event_time": clock})
+		in, err := json.Marshal(map[string]any{"draft_state": draft, "config": cfg, "site": map[string]any{"id": site, "name_zh": "Web board fixture", "name_en": "WebBoardFixture", "site_code": "TEST-WebBoardFixture"}, "activity": map[string]any{"code": code}, "event_time": clock})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,22 +108,20 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	linked := sub
 	linked.EventDBID = &res.EventDBID
 	linked.Event.EventTime = "09:40"
+	if _, err = repo.SubmitSurvey(ctx, linked, nil); err == nil {
+		t.Fatal("explicit id bypassed tank identity")
+	}
+	linked.Event.EventTime = sub.Event.EventTime
 	linkedResult, linkErr := repo.SubmitSurvey(ctx, linked, nil)
 	if linkErr != nil || linkedResult.EventDBID != res.EventDBID {
-		t.Fatalf("explicit same-event submission: %+v %v", linkedResult, linkErr)
+		t.Fatalf("same tank: %+v %v", linkedResult, linkErr)
 	}
 	review, reviewErr := repo.MergeReview(ctx, res.EventDBID)
 	if reviewErr != nil {
 		t.Fatal(reviewErr)
 	}
-	foundTimeConflict := false
-	for _, f := range review.Fields {
-		if f.Path == "/event/event_time" && f.Conflict {
-			foundTimeConflict = true
-		}
-	}
-	if !foundTimeConflict {
-		t.Fatal("explicit linked time difference was not reviewable")
+	if len(review.Candidate) == 0 || review.Event.ReviewStatus != "pending" {
+		t.Fatal("compatible submissions were not automatically merged for staff review")
 	}
 	mergeAndConfirmFixture(t, ctx, repo, res.EventDBID)
 	var belts, impacts, extra int

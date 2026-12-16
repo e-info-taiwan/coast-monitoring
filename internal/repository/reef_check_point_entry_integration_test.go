@@ -27,7 +27,7 @@ func TestPointEntryPreservesPublicationAndHistoricalTotals(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	var site, activity int
-	if err = tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en) VALUES('Point entry fixture','PointEntryFixture') RETURNING id`).Scan(&site); err != nil {
+	if err = tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Point entry fixture','PointEntryFixture','TEST-PointEntryFixture') RETURNING id`).Scan(&site); err != nil {
 		t.Fatal(err)
 	}
 	code := "RC-POINT-ENTRY-FIXTURE"

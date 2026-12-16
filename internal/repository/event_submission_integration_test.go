@@ -35,7 +35,7 @@ func TestEventSubmissionMergeConfirmationPostgres(t *testing.T) {
 		}
 	}
 	var site int
-	must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en) VALUES('Submission workflow fixture','SubmissionWorkflow') RETURNING id`).Scan(&site))
+	must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Submission workflow fixture','SubmissionWorkflow','TEST-SubmissionWorkflow') RETURNING id`).Scan(&site))
 	admin := policy.User{Role: policy.RoleAdmin, Status: policy.StatusActive}
 	other := admin
 	must(tx.QueryRow(ctx, `INSERT INTO users(email,name,role) VALUES('merge-workflow@example.invalid','Merger','admin') RETURNING id`).Scan(&admin.ID))
@@ -179,7 +179,9 @@ func TestEventSubmissionMergeConfirmationPostgres(t *testing.T) {
 	if err = repo.ConfirmEvent(ctx, first.EventDBID, review.Version, admin); !errors.Is(err, service.ErrValidation) {
 		t.Fatal("editor/merger approved their own update")
 	}
-	must(repo.ConfirmEvent(ctx, first.EventDBID, review.Version, other))
+	if review.Event.ReviewStatus != "confirmed" || review.Event.MergedBy == nil || *review.Event.MergedBy != admin.ID || review.Event.ConfirmedBy == nil || *review.Event.ConfirmedBy != other.ID {
+		t.Fatal("correction lost original reviewers")
+	}
 	if publicSnapshot() != before {
 		t.Fatal("confirmation changed the published version before publication")
 	}
@@ -221,13 +223,13 @@ func TestEventSubmissionMergeConfirmationPostgres(t *testing.T) {
 		t.Fatalf("direct public edit allowed: %v", e)
 	}
 
-	// Out-of-band official changes revoke review; normal API edits above are blocked.
+	// Official changes retain human review; normal API edits above are blocked.
 	_, err = tx.Exec(ctx, `UPDATE transect SET comments='changed after approval' WHERE event_id=$1`, first.EventID)
 	must(err)
 	review, err = repo.MergeReview(ctx, first.EventDBID)
 	must(err)
-	if review.Event.ReviewStatus != "pending" || review.Event.ConfirmedBy != nil || review.Event.MergedBy != nil || review.Event.PublicationStatus != "published" {
-		t.Fatal("official edit did not invalidate approval")
+	if review.Event.ReviewStatus != "confirmed" || review.Event.ConfirmedBy == nil || review.Event.MergedBy == nil || review.Event.PublicationStatus != "published" {
+		t.Fatal("official edit lost human review attribution")
 	}
 	// A new contributor also invalidates a previous merge and its optimistic version.
 	third, err := repo.SubmitSurvey(ctx, sub, nil)
@@ -253,7 +255,7 @@ func TestConcurrentSubmissionsShareEvent(t *testing.T) {
 	defer pool.Close()
 	repo := NewReefDataRepository(pool)
 	var site int
-	if err = pool.QueryRow(ctx, `INSERT INTO site(name_zh,name_en) VALUES('Concurrent submission fixture','ConcurrentSubmissionFixture') RETURNING id`).Scan(&site); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Concurrent submission fixture','ConcurrentSubmissionFixture','TEST-ConcurrentSubmissionFixture') RETURNING id`).Scan(&site); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {

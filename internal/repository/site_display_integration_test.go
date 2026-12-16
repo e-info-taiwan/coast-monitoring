@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
@@ -39,7 +40,7 @@ func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
 	ids := []int{}
 	for _, name := range []string{"A", "B", "C"} {
 		var id int
-		must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en) VALUES($1,$1) RETURNING id`, "Display"+name).Scan(&id))
+		must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES($1,$1,$1) RETURNING id`, "Display"+name).Scan(&id))
 		ids = append(ids, id)
 	}
 	display, err := repo.SiteDisplay(ctx, ids[0], false)
@@ -130,10 +131,13 @@ func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
 	if len(series) != 1 {
 		t.Fatal("local visibility removed shared member", series)
 	}
-	report, err := repo.SaveContent(ctx, 0, service.PublicContentInput{Kind: "article", Data: service.ContentData{Title: "Shared report", Category: "observation_report", ExternalURL: "https://example.org/report"}}, actor)
+	report, err := repo.SaveContent(ctx, 0, service.PublicContentInput{Kind: "article", Data: service.ContentData{Title: "Shared report", Category: "observation_report", ExternalURL: "https://example.org/report", Date: "2026-12-15", SurveyDate: "2026-10-28", Summary: "調查報告摘要"}}, actor)
 	must(err)
 	var data service.ContentData
 	must(json.Unmarshal(report.Data, &data))
+	if data.Date != "2026-12-15" || data.SurveyDate != "2026-10-28" || data.Summary != "調查報告摘要" {
+		t.Fatal("article fields lost", data)
+	}
 	report, err = repo.SaveContent(ctx, report.ID, service.PublicContentInput{Kind: "article", Status: "published", Version: report.UpdatedAt, Data: data}, actor)
 	must(err)
 	for _, id := range ids[:2] {
@@ -158,6 +162,11 @@ func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
 	if len(display.Reports) != 1 || display.LatestReport.ID != report.ID {
 		t.Fatal("other site changed")
 	}
+	var publicReport service.ContentData
+	must(json.Unmarshal(display.LatestReport.Data, &publicReport))
+	if publicReport.SurveyDate != "2026-10-28" || publicReport.Date != "2026-12-15" {
+		t.Fatal("public report lost independent dates", publicReport)
+	}
 	_, err = repo.SaveContent(ctx, report.ID, service.PublicContentInput{Kind: "article", Status: "archived", Version: report.UpdatedAt, Data: data}, actor)
 	if !errors.Is(err, service.ErrValidation) {
 		t.Fatal("shared confirmation absent", err)
@@ -168,6 +177,8 @@ func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
 	if activity.EntryConfigID != nil || activity.EntryCode != "" {
 		t.Fatal("ordinary activity created code")
 	}
+	expiry := time.Now().Add(24 * time.Hour)
+	activityData.ExpiresAt = &expiry
 	activityData.EntryEnabled = true
 	activityData.SiteIDs = ids[:2]
 	activity, err = repo.SaveContent(ctx, activity.ID, service.PublicContentInput{Kind: "activity", Status: "draft", Version: activity.UpdatedAt, Data: activityData}, actor)

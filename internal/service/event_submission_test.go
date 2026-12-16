@@ -58,3 +58,19 @@ func TestMergeDoesNotStoreActivitySecret(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeDifferentSurveyMethodsDoesNotConflictOnUnusedMetadata(t *testing.T) {
+	line := EventSubmission{ID: 1, Payload: json.RawMessage(`{"format":"reefcheck-web-v4","bleaching_mode":"point_marks","rkc_bleaching_note":"現場記錄","other_damage_note":"","transects":[{"method":"line","recorders":["甲"]}],"handboard_photos":[{"id":"00000000-0000-4000-8000-000000000001","method":"line"}]}`)}
+	fish := EventSubmission{ID: 2, Payload: json.RawMessage(`{"format":"reefcheck-web-v4","bleaching_mode":"","rkc_bleaching_note":"","other_damage_note":"","transects":[{"method":"belt_fish","recorders":["乙"]}],"handboard_photos":[{"id":"00000000-0000-4000-8000-000000000002","method":"belt_fish"}]}`)}
+	fields, err := MergeFields([]EventSubmission{line, fish})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ResolveMerge(fields, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Transects) != 2 || len(result.HandboardPhotos) != 2 || result.BleachingMode != "point_marks" || result.RKCNote != "現場記錄" {
+		t.Fatalf("union lost method-specific data: %+v", result)
+	}
+}

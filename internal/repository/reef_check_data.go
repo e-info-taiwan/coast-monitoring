@@ -256,11 +256,20 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 		}
 	}
 
-	var siteNameEN, siteNameZH string
+	var siteCode string
 	var siteStationID *string
-	err := r.db.QueryRow(ctx, `SELECT COALESCE(name_en, ''), name_zh, cwa_station_id FROM site WHERE id=$1`, input.SiteID).Scan(&siteNameEN, &siteNameZH, &siteStationID)
+	err := r.db.QueryRow(ctx, `SELECT COALESCE(site_code, ''), cwa_station_id FROM site WHERE id=$1`, input.SiteID).Scan(&siteCode, &siteStationID)
 	if err != nil {
 		return service.ReefDataDetail{}, translateError(err)
+	}
+
+	finalEventID, err := service.ReefEventID(siteCode, input.SurveyDate, input.EventTime, input.DepthM)
+	if err != nil {
+		return service.ReefDataDetail{}, err
+	}
+	input.EventTime, err = service.NormalizeReefEventTime(input.EventTime)
+	if err != nil {
+		return service.ReefDataDetail{}, err
 	}
 
 	cwaStationID := input.CWAStationID
@@ -275,7 +284,7 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 	waterTemp := temp.Value
 
 	var duplicate bool
-	if err = r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1 AND e.survey_date=$2::date AND replace(e.event_time,'-',':')=replace($3,'-',':') AND e.depth_m=$4)`, input.SiteID, input.SurveyDate, input.EventTime, input.DepthM).Scan(&duplicate); err != nil {
+	if err = r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1 AND e.survey_date=$2::date AND COALESCE(NULLIF(replace(btrim(e.event_time),'-',':'),''),'na')=$3 AND e.depth_m=$4)`, input.SiteID, input.SurveyDate, input.EventTime, input.DepthM).Scan(&duplicate); err != nil {
 		return service.ReefDataDetail{}, err
 	}
 	if duplicate {
@@ -292,22 +301,6 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 		return service.ReefDataDetail{}, translateError(err)
 	}
 
-	timeSlug := strings.ReplaceAll(input.EventTime, ":", "-")
-	baseEventID := fmt.Sprintf("%s_%s_%s_%gm", siteNameEN, strings.ReplaceAll(input.SurveyDate, "-", "_"), timeSlug, input.DepthM)
-	finalEventID := baseEventID
-
-	var exists bool
-	for suffix := 1; ; suffix++ {
-		err = r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM event WHERE event_id=$1)`, finalEventID).Scan(&exists)
-		if err != nil {
-			return service.ReefDataDetail{}, translateError(err)
-		}
-		if !exists {
-			break
-		}
-		finalEventID = fmt.Sprintf("%s_%d", baseEventID, suffix)
-	}
-
 	var eventID int
 	err = r.db.QueryRow(ctx, `
 		INSERT INTO event (survey_id, event_id, survey_date, event_time, depth_m, cwa_station_id,activity_id)
@@ -319,6 +312,11 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 	}
 
 	if err = saveEventTemperature(ctx, r.db, eventID, temp); err != nil {
+		return service.ReefDataDetail{}, err
+	}
+
+	m := input.EntryMetadata
+	if _, err = r.db.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,weather,air_temperature_c,latitude,longitude) VALUES($1,NULLIF($2,''),$3,$4,$5)`, eventID, m.Weather, m.AirTemperature, m.Latitude, m.Longitude); err != nil {
 		return service.ReefDataDetail{}, err
 	}
 
@@ -458,7 +456,7 @@ func (r ReefDataRepository) DeleteEvent(ctx context.Context, id int) (service.Re
 func (r ReefDataRepository) Sites(ctx context.Context) ([]service.ReefDataSite, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT s.id, s.name_zh, COALESCE(s.name_en, ''), COALESCE(s.region, ''), COALESCE(s.county, ''),
-		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text
+		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),'')
 		FROM site s
 		LEFT JOIN cwa_marine_station cwa ON cwa.id = s.cwa_station_id
 		WHERE s.is_active ORDER BY s.name_zh
@@ -471,7 +469,7 @@ func (r ReefDataRepository) Sites(ctx context.Context) ([]service.ReefDataSite, 
 	for rows.Next() {
 		var s service.ReefDataSite
 		var stID, stName sql.NullString
-		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy); err != nil {
+		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName); err != nil {
 			return nil, err
 		}
 		if stID.Valid {
@@ -715,7 +713,7 @@ func (r ReefDataRepository) DeleteDiver(ctx context.Context, id int) (service.Re
 func (r ReefDataRepository) ListSites(ctx context.Context) ([]service.ReefDataSite, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT s.id, s.name_zh, COALESCE(s.name_en, ''), COALESCE(s.region, ''), COALESCE(s.county, ''),
-		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text
+		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),'')
 		FROM site s
 		LEFT JOIN cwa_marine_station cwa ON cwa.id = s.cwa_station_id
 		ORDER BY s.id DESC
@@ -728,7 +726,7 @@ func (r ReefDataRepository) ListSites(ctx context.Context) ([]service.ReefDataSi
 	for rows.Next() {
 		var s service.ReefDataSite
 		var stID, stName sql.NullString
-		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy); err != nil {
+		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName); err != nil {
 			return nil, err
 		}
 		if stID.Valid {
@@ -747,11 +745,11 @@ func (r ReefDataRepository) GetSite(ctx context.Context, id int) (service.ReefDa
 	var stID, stName sql.NullString
 	err := r.db.QueryRow(ctx, `
 		SELECT s.id, s.name_zh, COALESCE(s.name_en, ''), COALESCE(s.region, ''), COALESCE(s.county, ''),
-		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text
+		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),'')
 		FROM site s
 		LEFT JOIN cwa_marine_station cwa ON cwa.id = s.cwa_station_id
 		WHERE s.id = $1
-	`, id).Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy)
+	`, id).Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName)
 	if err != nil {
 		return s, translateError(err)
 	}
@@ -765,6 +763,14 @@ func (r ReefDataRepository) GetSite(ctx context.Context, id int) (service.ReefDa
 }
 
 func (r ReefDataRepository) CreateSite(ctx context.Context, input service.ReefDataSiteInput) (service.ReefDataSite, error) {
+	siteCode := ""
+	if input.SiteCode != nil {
+		siteCode = strings.TrimSpace(*input.SiteCode)
+	}
+	if err := service.ValidateSiteCode(siteCode); err != nil {
+		return service.ReefDataSite{}, err
+	}
+
 	nameZH := strings.TrimSpace(input.NameZH)
 	if nameZH == "" {
 		return service.ReefDataSite{}, fmt.Errorf("%w: 樣點中文名稱不能為空", service.ErrValidation)
@@ -775,10 +781,10 @@ func (r ReefDataRepository) CreateSite(ctx context.Context, input service.ReefDa
 	}
 	var id int
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO site (region, county, location, name_zh, name_en, latitude, longitude, is_active, cwa_station_id,cwa_station_source,cwa_station_updated_at,cwa_station_updated_by)
-		VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), $6, $7, $8, NULLIF($9, ''),CASE WHEN $9::text IS NULL THEN 'unknown' ELSE 'manual' END,CASE WHEN $9::text IS NOT NULL THEN now() END,NULLIF($10,'')::uuid)
+		INSERT INTO site (region, county, location, name_zh, name_en, latitude, longitude, is_active, cwa_station_id,cwa_station_source,cwa_station_updated_at,cwa_station_updated_by,site_code,reef_location_id)
+		VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), $6, $7, $8, NULLIF($9, ''),CASE WHEN $9::text IS NULL THEN 'unknown' ELSE 'manual' END,CASE WHEN $9::text IS NOT NULL THEN now() END,NULLIF($10,'')::uuid,NULLIF($11,''),NULLIF($12,0))
 		RETURNING id
-	`, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, strings.TrimSpace(input.NameEN), input.Latitude, input.Longitude, isActive, input.CWAStationID, input.CWAStationUpdatedBy).Scan(&id)
+	`, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, strings.TrimSpace(input.NameEN), input.Latitude, input.Longitude, isActive, input.CWAStationID, input.CWAStationUpdatedBy, siteCode, input.ReefLocationID).Scan(&id)
 	if err != nil {
 		return service.ReefDataSite{}, translateError(err)
 	}
@@ -790,6 +796,14 @@ func (r ReefDataRepository) UpdateSite(ctx context.Context, id int, input servic
 	if err != nil {
 		return service.ReefDataSite{}, err
 	}
+	siteCode := existing.SiteCode
+	if input.SiteCode != nil {
+		siteCode = strings.TrimSpace(*input.SiteCode)
+	}
+	if err := service.ValidateSiteCode(siteCode); err != nil {
+		return service.ReefDataSite{}, err
+	}
+
 	nameZH := strings.TrimSpace(input.NameZH)
 	if nameZH == "" {
 		nameZH = existing.NameZH
@@ -827,9 +841,11 @@ func (r ReefDataRepository) UpdateSite(ctx context.Context, id int, input servic
 			cwa_station_id = NULLIF($10, ''),
  cwa_station_source=CASE WHEN $11 THEN 'manual' ELSE cwa_station_source END,
  cwa_station_updated_at=CASE WHEN $11 THEN clock_timestamp() ELSE cwa_station_updated_at END,
- cwa_station_updated_by=CASE WHEN $11 THEN NULLIF($12,'')::uuid ELSE cwa_station_updated_by END
+ cwa_station_updated_by=CASE WHEN $11 THEN NULLIF($12,'')::uuid ELSE cwa_station_updated_by END,
+ site_code=NULLIF($13,''),
+ reef_location_id=CASE WHEN $14::int IS NULL THEN reef_location_id ELSE NULLIF($14,0) END
 		WHERE id = $1
-	`, id, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, nameEN, latitude, longitude, isActive, cwaStationID, input.CWAStationID != nil, input.CWAStationUpdatedBy)
+	`, id, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, nameEN, latitude, longitude, isActive, cwaStationID, input.CWAStationID != nil, input.CWAStationUpdatedBy, siteCode, input.ReefLocationID)
 	if err != nil {
 		return service.ReefDataSite{}, translateError(err)
 	}
@@ -1336,18 +1352,18 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 		return service.ReefCheckSubmissionResult{}, err
 	}
 	var siteID int
-	var siteNameZH, siteNameEN string
+	var siteNameZH, siteNameEN, siteCode string
 	var siteStationID *string
 	siteZHInput := strings.TrimSpace(sub.Event.SiteNameZH)
 	siteENInput := strings.TrimSpace(sub.Event.SiteNameENLookup)
 
 	err = exec.QueryRow(ctx, `
-		SELECT id, name_zh, COALESCE(name_en, ''), cwa_station_id
+		SELECT id, name_zh, COALESCE(name_en, ''), cwa_station_id, COALESCE(site_code, '')
 		FROM site
 		WHERE id = $1 AND is_active AND ($2 = '' OR $2 = name_zh) AND ($3 = '' OR LOWER($3) = LOWER(name_en))
 		ORDER BY (id = $1) DESC, (name_zh = $2) DESC
 		LIMIT 1
-	`, sub.Event.SiteID, siteZHInput, siteENInput).Scan(&siteID, &siteNameZH, &siteNameEN, &siteStationID)
+	`, sub.Event.SiteID, siteZHInput, siteENInput).Scan(&siteID, &siteNameZH, &siteNameEN, &siteStationID, &siteCode)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 			return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 找不到正式樣點，請聯絡管理員", service.ErrValidation)
@@ -1355,9 +1371,6 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 		return service.ReefCheckSubmissionResult{}, translateError(err)
 	}
 
-	if sub.Format == "reefcheck-web-v4" && strings.TrimSpace(siteNameEN) == "" {
-		return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 正式樣點缺少英文代稱，請活動窗口補齊", service.ErrValidation)
-	}
 	cwaStationID := sub.Event.CWAStationID
 	if (cwaStationID == nil || *cwaStationID == "") && siteStationID != nil {
 		cwaStationID = siteStationID
@@ -1400,11 +1413,14 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 	var eventDBID int
 	var finalEventID string
 
-	err = exec.QueryRow(ctx, `
-		SELECT id, event_id FROM event
-		WHERE survey_id = $1 AND survey_date = $2::date AND (event_time = $3 OR event_time = $4) AND depth_m = $5
-		LIMIT 1
-	`, surveyID, sub.Event.SurveyDate, normTime, timeForTemp, sub.Event.DepthM).Scan(&eventDBID, &finalEventID)
+	var matches int
+	if err = exec.QueryRow(ctx, `SELECT count(*) FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1 AND e.survey_date=$2::date AND COALESCE(NULLIF(replace(btrim(e.event_time),'-',':'),''),'na')=$3 AND e.depth_m=$4`, siteID, sub.Event.SurveyDate, timeForTemp, sub.Event.DepthM).Scan(&matches); err != nil {
+		return service.ReefCheckSubmissionResult{}, err
+	}
+	if matches > 1 {
+		return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 此日期、樣點、氣瓶與深度已有重複場次", service.ErrConflict)
+	}
+	err = exec.QueryRow(ctx, `SELECT e.id,e.event_id,e.survey_id FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1 AND e.survey_date=$2::date AND COALESCE(NULLIF(replace(btrim(e.event_time),'-',':'),''),'na')=$3 AND e.depth_m=$4`, siteID, sub.Event.SurveyDate, timeForTemp, sub.Event.DepthM).Scan(&eventDBID, &finalEventID, &surveyID)
 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 		return service.ReefCheckSubmissionResult{}, translateError(err)
@@ -1415,18 +1431,9 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 	}
 
 	if eventDBID == 0 {
-		baseEventID := fmt.Sprintf("%s_%s_%s_%gm", siteNameEN, strings.ReplaceAll(sub.Event.SurveyDate, "-", "_"), strings.ReplaceAll(normTime, ":", "-"), sub.Event.DepthM)
-		finalEventID = baseEventID
-		var exists bool
-		for suffix := 1; ; suffix++ {
-			err = exec.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM event WHERE event_id = $1)`, finalEventID).Scan(&exists)
-			if err != nil {
-				return service.ReefCheckSubmissionResult{}, translateError(err)
-			}
-			if !exists {
-				break
-			}
-			finalEventID = fmt.Sprintf("%s_%d", baseEventID, suffix)
+		finalEventID, err = service.ReefEventID(siteCode, sub.Event.SurveyDate, normTime, sub.Event.DepthM)
+		if err != nil {
+			return service.ReefCheckSubmissionResult{}, err
 		}
 
 		err = exec.QueryRow(ctx, `
@@ -1450,16 +1457,18 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 	if _, err = exec.Exec(ctx, `UPDATE event SET missing_reason=$2,submission_snapshot=$3::jsonb WHERE id=$1`, eventDBID, sub.MissingReason, snapshot); err != nil {
 		return service.ReefCheckSubmissionResult{}, err
 	}
+	var entryConfig any
 	if activity != nil {
+		entryConfig = activity.ID
 		if _, err = exec.Exec(ctx, `UPDATE event SET activity_id=$2 WHERE id=$1`, eventDBID, activity.ActivityID); err != nil {
-			return service.ReefCheckSubmissionResult{}, translateError(err)
-		}
-		m := sub.EntryMetadata
-		_, err = exec.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,entry_config_id,weather,air_temperature_c,latitude,longitude) VALUES($1,$2,NULLIF($3,''),$4,$5,$6) ON CONFLICT(event_id) DO UPDATE SET weather=EXCLUDED.weather,air_temperature_c=EXCLUDED.air_temperature_c,latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude`, eventDBID, activity.ID, m.Weather, m.AirTemperature, m.Latitude, m.Longitude)
-		if err != nil {
-			return service.ReefCheckSubmissionResult{}, translateError(err)
+			return service.ReefCheckSubmissionResult{}, err
 		}
 	}
+	m := sub.EntryMetadata
+	if _, err = exec.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,entry_config_id,weather,air_temperature_c,latitude,longitude) VALUES($1,$2,NULLIF($3,''),$4,$5,$6) ON CONFLICT(event_id) DO UPDATE SET weather=EXCLUDED.weather,air_temperature_c=EXCLUDED.air_temperature_c,latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude`, eventDBID, entryConfig, m.Weather, m.AirTemperature, m.Latitude, m.Longitude); err != nil {
+		return service.ReefCheckSubmissionResult{}, err
+	}
+
 	methods := make([]string, 0, len(sub.Transects))
 	transectMap := make(map[string]int)
 	methodMap := make(map[string]int)

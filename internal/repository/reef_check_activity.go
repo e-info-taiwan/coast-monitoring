@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -19,11 +21,11 @@ func activityHash(code string) string {
 	return hex.EncodeToString(sum[:])
 }
 func newActivityCode() (string, error) {
-	b := make([]byte, 16)
+	b := make([]byte, 7)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return "RC-" + strings.ToUpper(hex.EncodeToString(b)), nil
+	return "RC-" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)[:10], nil
 }
 
 const activitySelect = `SELECT a.id,a.activity_content_id,a.name,a.start_date::text,a.end_date::text,a.is_active,a.expires_at,
@@ -70,7 +72,11 @@ func (r ReefDataRepository) CreateActivity(ctx context.Context, input service.Re
 	if err != nil {
 		return service.ReefCheckActivity{}, err
 	}
-	return service.ReefCheckActivity{ID: *c.EntryConfigID, EntryConfigID: *c.EntryConfigID, ActivityID: c.ID, Name: input.Name, StartDate: input.StartDate, EndDate: input.EndDate, SiteIDs: input.SiteIDs, Active: true, ExpiresAt: input.ExpiresAt, Code: c.EntryCode}, nil
+	var saved service.ContentData
+	if err := json.Unmarshal(c.Data, &saved); err != nil {
+		return service.ReefCheckActivity{}, err
+	}
+	return service.ReefCheckActivity{ID: *c.EntryConfigID, EntryConfigID: *c.EntryConfigID, ActivityID: c.ID, Name: input.Name, StartDate: input.StartDate, EndDate: input.EndDate, SiteIDs: input.SiteIDs, Active: true, ExpiresAt: saved.ExpiresAt, Code: c.EntryCode}, nil
 }
 func (r ReefDataRepository) ChangeActivity(ctx context.Context, id int, action string, actor policy.User) (service.ReefCheckActivity, error) {
 	result := service.ReefCheckActivity{ID: id, EntryConfigID: id, Active: action == "rotate"}
@@ -86,16 +92,23 @@ func (r ReefDataRepository) ChangeActivity(ctx context.Context, id int, action s
 		if _, err := db.Exec(ctx, `SELECT id FROM public_content WHERE id=$1 FOR UPDATE`, cid); err != nil {
 			return err
 		}
-		if err := db.QueryRow(ctx, `SELECT to_jsonb(a)-'code_hash' FROM reef_check_activity a WHERE id=$1 FOR UPDATE`, id).Scan(&before); err != nil {
+		if err := db.QueryRow(ctx, `SELECT to_jsonb(a)-'code_hash'-'code_value' FROM reef_check_activity a WHERE id=$1 FOR UPDATE`, id).Scan(&before); err != nil {
 			return err
 		}
 		if action == "rotate" {
+			var kind string
+			if err := db.QueryRow(ctx, `SELECT COALESCE(data->>'recruitment_type','reef_check') FROM public_content WHERE id=$1`, cid).Scan(&kind); err != nil {
+				return err
+			}
+			if kind != "reef_check" && kind != "public" && kind != "internal" {
+				return fmt.Errorf("%w: 此活動類型不開放調查填報", service.ErrValidation)
+			}
 			code, err := newActivityCode()
 			if err != nil {
 				return err
 			}
 			result.Code = code
-			if _, err = db.Exec(ctx, `UPDATE reef_check_activity SET code_hash=$2,is_active=true,updated_at=clock_timestamp() WHERE id=$1`, id, activityHash(code)); err != nil {
+			if _, err = db.Exec(ctx, `UPDATE reef_check_activity SET code_hash=$2,code_value=$3,is_active=true,updated_at=clock_timestamp() WHERE id=$1`, id, activityHash(code), code); err != nil {
 				return err
 			}
 		} else {
@@ -106,7 +119,7 @@ func (r ReefDataRepository) ChangeActivity(ctx context.Context, id int, action s
 		if _, err := db.Exec(ctx, `WITH old AS(SELECT * FROM public_content WHERE id=$1),changed AS(UPDATE public_content SET data=jsonb_set(data,'{entry_enabled}',to_jsonb($2::boolean)),updated_at=clock_timestamp() WHERE id=$1 RETURNING *) INSERT INTO public_content_audit(content_id,actor_id,before_data,after_data) SELECT $1,$3::uuid,to_jsonb(old),to_jsonb(changed) FROM old,changed`, cid, result.Active, actor.ID); err != nil {
 			return err
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO reef_check_activity_audit(activity_id,actor_id,action,before_data,after_data) SELECT id,$2::uuid,$3,$4::jsonb,to_jsonb(a)-'code_hash' FROM reef_check_activity a WHERE id=$1`, id, actor.ID, action, before); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO reef_check_activity_audit(activity_id,actor_id,action,before_data,after_data) SELECT id,$2::uuid,$3,$4::jsonb,to_jsonb(a)-'code_hash'-'code_value' FROM reef_check_activity a WHERE id=$1`, id, actor.ID, action, before); err != nil {
 			return err
 		}
 		result.ActivityID = cid

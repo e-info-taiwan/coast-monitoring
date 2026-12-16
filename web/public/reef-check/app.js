@@ -35,11 +35,12 @@ async function refreshEntryBoard(){
   catch{entryBoardStatus='error';}
   render();
 }
-let activityBusy=false;
+let activityBusy=false,photoBusy=false;
+const photoPreviews=new Map();
 const removedLocalIDs=new Set();
 let environmentPreview={key:'',status:'idle',data:null},environmentVersion=0,environmentDraft='';
 function fresh(meta = {}) {
-  return {id:globalThis.crypto?.randomUUID?.() || `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`,methods:[],activityCode:'',activity:null,meta:{site:'',date:'',time:'',depth:'',temperature:'',visibilityMin:'',visibilityMax:'',leader:'',scientist:'',weather:'',airTemperature:'',latitude:'',longitude:'',...meta},recorders:{line:'',fish:'',invert:''},fishLengthMode:'',coralMorphology:'',line:{},down:{},healthStatus:{},linePhase:'entry',mud:false,bleaching:false,bleach:{},fish:{},invert:{},rare:{},impact:{},custom:{fish:[],invert:[],rare:[]},rareDetails:{},notApplicable:{fish:[],invert:[],rare:[],impact:[]},rkcNote:'',otherDamageNote:'',notes:'',missingReason:'',status:'draft',step:0,updated:''};
+  return {id:globalThis.crypto?.randomUUID?.() || `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`,methods:[],handboardPhotos:[],activityCode:'',activity:null,meta:{site:'',date:'',time:'',depth:'',temperature:'',visibilityMin:'',visibilityMax:'',leader:'',scientist:'',weather:'',airTemperature:'',latitude:'',longitude:'',...meta},recorders:{line:'',fish:'',invert:''},fishLengthMode:'',coralMorphology:'',line:{},down:{},healthStatus:{},linePhase:'entry',mud:false,bleaching:false,bleach:{},fish:{},invert:{},rare:{},impact:{},custom:{fish:[],invert:[],rare:[]},rareDetails:{},notApplicable:{fish:[],invert:[],rare:[],impact:[]},rkcNote:'',otherDamageNote:'',notes:'',missingReason:'',status:'draft',step:0,updated:''};
 }
 function migrateRecord(record){
   if(!record?.meta)return record;
@@ -91,7 +92,13 @@ function sheetList(){return methodList().flatMap(k=>k==='invert'?['invert','rare
 function sheetName(k){return {line:'底質',fish:'魚類',invert:'無脊椎',rare:'罕見生物',impact:'環境衝擊'}[k];}
 function siteName(){const s=C.sites.find(s=>s[2]===state.meta.site||s[1]===state.meta.site);return s?.[1] || '尚未選擇樣點';}
 function siteId(){const s=C.sites.find(s=>s[2]===state.meta.site||s[1]===state.meta.site);return s&&s[3]?s[3]:0;}
-function eventId(){const m=state.meta;return m.site&&m.date&&m.time&&m.depth!==''?`${m.site}_${m.date.replaceAll('-','_')}_${m.time.replace(':','-')}_${Number(m.depth)}m`:'';}
+function eventId(){
+  const m=state.meta,code=selectedSiteDetails().site_code||'',tm=m.time||'na',parts=timeParts();
+  if(!/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(code)||!/^\d{4}-\d{2}-\d{2}$/.test(m.date)||!Number.isFinite(Number(m.depth))||Number(m.depth)<=0||Number(m.depth)>100)return '';
+  if(tm==='na'&&(parts.hour||parts.minute)&&m.time!=='na')return '';
+  if(tm!=='na'&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(tm))return '';
+  return `RC_${m.date.replaceAll('-','')}_${code}_${tm.replace(':','')}_${Number(m.depth)}`;
+}
 function eventKey(){const m=state.meta;return `${m.site}|${m.date}|${m.time.replace(':','-')}|${Number(m.depth)}m`;}
 function duplicateRecord(){
   const currentIndex=records.findIndex(r=>r.id===state.id);
@@ -151,8 +158,8 @@ function entrySettings(){return `${state.methods.includes('line')?`<fieldset cla
 function field(label,key,type='text',required=false,hint='',attrs=''){
   return `<label class="field"><span class="field-label">${label}${required?' <span class="required">必填</span>':''}</span><input name="${key}" data-meta="${key}" type="${type}" value="${esc(state.meta[key])}" ${required?'required':''} ${attrs}>${hint?`<small>${hint}</small>`:''}</label>`;
 }
-function timeParts(){const [hour='',minute='']=String(state.meta.time||'').split(':');return state.timeInput||{hour,minute};}
-function timeControl(){const p=timeParts();return `<fieldset class="time-control"><legend>開始時間（24 小時制） <span class="required">必填</span></legend><div class="time-parts"><label>時（00–23）<input name="start-hour" data-time-part="hour" aria-label="開始時間：時，00 至 23" type="text" inputmode="numeric" autocomplete="off" maxlength="2" pattern="[0-9]{1,2}" placeholder="時" value="${esc(p.hour)}" required></label><span aria-hidden="true">:</span><label>分（00–59）<input name="start-minute" data-time-part="minute" aria-label="開始時間：分，00 至 59" type="text" inputmode="numeric" autocomplete="off" maxlength="2" pattern="[0-9]{1,2}" placeholder="分" value="${esc(p.minute)}" required></label></div></fieldset>`;}
+function timeParts(){const [hour='',minute='']=String(state.meta.time==='na'?'':state.meta.time||'').split(':');return state.timeInput||{hour,minute};}
+function timeControl(){const p=timeParts();return `<fieldset class="time-control"><legend>開始時間（24 小時制；未記錄可留白）</legend><div class="time-parts"><label>時（00–23）<input name="start-hour" data-time-part="hour" aria-label="開始時間：時，00 至 23" type="text" inputmode="numeric" autocomplete="off" maxlength="2" pattern="[0-9]{1,2}" placeholder="時" value="${esc(p.hour)}"></label><span aria-hidden="true">:</span><label>分（00–59）<input name="start-minute" data-time-part="minute" aria-label="開始時間：分，00 至 59" type="text" inputmode="numeric" autocomplete="off" maxlength="2" pattern="[0-9]{1,2}" placeholder="分" value="${esc(p.minute)}"></label></div></fieldset>`;}
 function setTimePart(part,value,finish=false){
   const p={...timeParts()},max=part==='hour'?23:59;
   p[part]=String(value).replace(/[^0-9]/g,'').slice(0,2);
@@ -179,31 +186,33 @@ function environmentRequest(){
   if(DEBUG||window.location.protocol==='file:'||!state.activity||!state.activityCode||!siteId()||!/^\d{4}-\d{2}-\d{2}$/.test(state.meta.date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(state.meta.time))return null;
   return {activity_code:state.activityCode,site_id:siteId(),survey_date:state.meta.date,event_time:state.meta.time};
 }
-function invalidateEnvironment(){environmentVersion++;environmentPreview={key:'',status:'idle',data:null};updateEnvironmentPanel();}
+function invalidateEnvironment(){if(state.airTemperatureAuto!=null&&String(state.meta.airTemperature)===String(state.airTemperatureAuto)){state.meta.airTemperature='';const field=$('[data-meta="airTemperature"]');if(field)field.value='';}state.airTemperatureAuto=null;environmentVersion++;environmentPreview={key:'',status:'idle',data:null};updateEnvironmentPanel();}
 function environmentMarkup(){
   const ref=environmentPreview,reminder='若鄰近有測站但未抓到資料，請至後台確認樣點附近測站。';
-  if(DEBUG||window.location.protocol==='file:')return '<b>氣象署參考海溫</b><p>本機／測試模式不查詢正式海溫。</p>';
-  if(ref.status==='loading')return '<b>氣象署參考海溫</b><p>正在查詢此樣點測站、調查日期與開始時間…</p>';
-  if(ref.status==='error')return `<b>氣象署參考海溫</b><p>暫時無法取得資料，可繼續填寫手板實測水溫，不影響存草稿。</p>${button('重新查詢','refresh-environment','','quiet small')}`;
+  if(DEBUG||window.location.protocol==='file:')return '<b>氣象署參考氣溫</b><p>本機／測試模式不查詢正式氣溫。</p>';
+  if(ref.status==='loading')return '<b>氣象署參考氣溫</b><p>正在查詢此樣點測站、調查日期與開始時間…</p>';
+  if(ref.status==='error')return `<b>氣象署參考氣溫</b><p>暫時無法取得資料，可繼續手動填寫氣溫，不影響存草稿。</p>${button('重新查詢','refresh-environment','','quiet small')}`;
   const d=ref.data;
   if(d){
-    const hasStation=Boolean(d.station_id),hasTemp=hasStation&&d.sea_temp_c!=null;
+    const hasStation=Boolean(d.station_id),hasTemp=hasStation&&d.air_temperature_c!=null;
     const name=d.station_name||d.station_id||'尚未對應測站';
-    return `<b>氣象署參考海溫${hasTemp?` · ${esc(d.sea_temp_c)} °C`:''}</b><p>${esc(name)}${hasTemp&&d.observed_at?` · 觀測時間：${esc(new Date(d.observed_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}))}`:''}</p>${hasTemp?'<small>參考值；以手板實測水溫為優先。</small>':`<p>${hasStation?'此測站在調查當日沒有可用海溫，不改用其他日期。':'此樣點尚未對應氣象署測站。'}</p><small>${reminder}</small>`}`;
+    return `<b>氣象署參考氣溫${hasTemp?` · ${esc(d.air_temperature_c)} °C`:''}</b><p>${esc(name)}${hasTemp&&d.observed_at?` · 觀測時間：${esc(new Date(d.observed_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}))}`:''}</p>${hasTemp?'<small>參考值；已填的氣溫不會被覆蓋。</small>':`<p>${esc(d.message||(hasStation?'此測站在開始時間附近沒有可用氣溫。':'此樣點尚未對應氣象署測站。'))}</p><small>${reminder}</small>`}`;
   }
-  return '<b>氣象署參考海溫</b><p>選好樣點、日期與開始時間後查詢。</p>';
+  return '<b>氣象署參考氣溫</b><p>選好樣點、日期與開始時間後查詢；時間未記錄時請手動填寫氣溫。</p>';
 }
 function updateEnvironmentPanel(){if(step!==1)return;const el=$('#environment-reference');if(el)el.innerHTML=environmentMarkup();}
 async function refreshEnvironment(force=false){
   const input=environmentRequest();if(!input){if(environmentPreview.key)invalidateEnvironment();else updateEnvironmentPanel();return;}
   const key=JSON.stringify(input),draft=state.id;
   if(!force&&environmentPreview.key===key){updateEnvironmentPanel();return;}
+  if(state.airTemperatureAuto!=null&&String(state.meta.airTemperature)===String(state.airTemperatureAuto)){state.meta.airTemperature='';const field=$('[data-meta="airTemperature"]');if(field)field.value='';}state.airTemperatureAuto=null;
   const version=++environmentVersion;environmentPreview={key,status:'loading',data:null};updateEnvironmentPanel();
   try{
     const response=await fetch('/api/public/reef-check/entry-environment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),credentials:'include'});
     if(!response.ok)throw new Error('environment unavailable');const data=await response.json();
     if(version!==environmentVersion||state.id!==draft||JSON.stringify(environmentRequest())!==key)return;
     environmentPreview={key,status:'ready',data};
+    if(data.air_temperature_c!=null&&state.meta.airTemperature===''){state.meta.airTemperature=String(data.air_temperature_c);state.airTemperatureAuto=state.meta.airTemperature;const field=$('[data-meta="airTemperature"]');if(field)field.value=state.meta.airTemperature;persist();}
   }catch(_){if(version!==environmentVersion||state.id!==draft||JSON.stringify(environmentRequest())!==key)return;environmentPreview={key,status:'error',data:null};}
   updateEnvironmentPanel();
 }
@@ -223,9 +232,9 @@ function selectDepth(choice){
 }
 function metaView(){return intro(2,'潛水資訊')+
   `<form id="metadata-form" ${DEBUG?'novalidate':''}><section class="panel"><div class="panel-heading"><div><h2>調查資料</h2></div></div><div class="fields"><label class="field wide"><span class="field-label">加入既有場次（選填）</span><input type="number" min="1" step="1" data-meta="eventDBID" value="${esc(state.meta.eventDBID||'')}" placeholder="活動窗口提供的場次編號"><small>多人記錄同一場次時可填此編號；留空則依樣點、日期、時間與深度尋找或建立場次。</small></label><label class="field wide"><span class="field-label">調查樣點 <span class="required">必填</span></span><select required name="site" data-meta="site"><option value="">選擇手板上的樣點</option>${[...new Set(allowedSites().map(s=>s[0]))].map(region=>`<optgroup label="${region}">${allowedSites().filter(s=>s[0]===region).map(s=>`<option value="${esc(s[2])}" ${state.meta.site===s[2]?'selected':''}>${esc(s[1])} · ${esc(s[2])}</option>`).join('')}</optgroup>`).join('')}</select></label>
-  ${field('調查日期','date','date',true,'',state.activity?`min="${esc(state.activity.start_date)}" max="${esc(state.activity.end_date)}"`:'')}${timeControl()}<div id="depth-control">${depthControl()}</div>${temperatureFields()}<div class="visibility-range"><p>能見度範圍（m）</p><div class="range-fields">${field('最低能見度','visibilityMin','number',false,'','min="0" max="100" step="0.1" placeholder="例如 8"')}${field('最高能見度','visibilityMax','number',false,'','min="0" max="100" step="0.1" placeholder="例如 12"')}</div><small>單一數值填任一格；未記錄可留白。</small></div>${field('天氣','weather')}${field('氣溫（°C）','airTemperature','number',false,'','min="-20" max="60" step="0.1"')}${field('調查緯度','latitude','number',false,'','min="-90" max="90" step="any"')}${field('調查經度','longitude','number',false,'','min="-180" max="180" step="any"')}<p class="wide coordinate-hint" id="coordinate-hint"></p></div><details class="record-identifiers"><summary>紀錄識別資訊</summary><div class="event-preview" id="event-preview">${eventId()?`氣瓶識別：${esc(eventId())}`:'填好樣點、日期、時間與深度後，自動產生氣瓶識別。'}</div></details></section>
-  <section class="panel"><div class="panel-heading"><div><h2>記錄人員</h2><p>多人以「、」分隔。</p></div></div><div class="fields">${methodList().map(k=>`<label class="field"><span class="field-label">${C.methods[k].short}記錄者 <span class="required">必填</span></span><input name="recorder-${k}" data-recorder="${k}" value="${esc(state.recorders[k])}" required placeholder="姓名，可填多人"></label>`).join('')}${field('隊長','leader')}${field('科學指導員','scientist')}</div></section>${entrySettings()}<p class="form-error" id="meta-error" role="alert"></p><div class="actions">${button('← 選擇探查','step','data-step="0"')}<button class="button primary" type="submit">開始填寫手板 <span class="arrow">→</span></button></div></form>`;}
-function metaErrors(){const m=state.meta,e=[];if(!C.sites.some(s=>s[2]===m.site||s[1]===m.site))e.push('請選擇樣點');if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date))e.push('請填調查日期');if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(m.time))e.push('請填氣瓶開始時間');if(m.depth===''||!Number.isFinite(Number(m.depth))||Number(m.depth)<=0||Number(m.depth)>100)e.push('深度請填 0.1–100 m');for(const [k,n,max] of [['temperature','水溫',45],['visibilityMin','最低能見度',100],['visibilityMax','最高能見度',100]])if(m[k]!==''&&(!Number.isFinite(Number(m[k]))||Number(m[k])<0||Number(m[k])>max))e.push(`${n}請填 0–${max}`);if(m.visibilityMin!==''&&m.visibilityMax!==''&&Number(m.visibilityMin)>Number(m.visibilityMax))e.push('最低能見度不能大於最高能見度');methodList().forEach(k=>{if(!state.recorders[k].trim())e.push(`請填${C.methods[k].short}記錄者`);});return [...e,...extraMetaErrors()];}
+  ${field('調查日期','date','date',true,'',state.activity?`min="${esc(state.activity.start_date)}" max="${esc(state.activity.end_date)}"`:'')}${timeControl()}<div id="depth-control">${depthControl()}</div>${temperatureFields()}<div class="visibility-range"><p>能見度範圍（m）</p><div class="range-fields">${field('最低能見度','visibilityMin','number',false,'','min="0" max="100" step="0.1" placeholder="例如 8"')}${field('最高能見度','visibilityMax','number',false,'','min="0" max="100" step="0.1" placeholder="例如 12"')}</div><small>單一數值填任一格；未記錄可留白。</small></div>${field('天氣','weather')}${field('氣溫（°C）','airTemperature','number',false,'','min="-20" max="60" step="0.1"')}${field('觀測緯度','latitude','number',false,'','min="-90" max="90" step="any"')}${field('觀測經度','longitude','number',false,'','min="-180" max="180" step="any"')}<p class="wide coordinate-hint" id="coordinate-hint"></p></div><details class="record-identifiers"><summary>紀錄識別資訊</summary><div class="event-preview" id="event-preview">${eventId()?`氣瓶識別：${esc(eventId())}`:'選擇有 siteCode 的樣點並填好日期與深度後產生識別；時間未記錄可留白。'}</div></details></section>
+  <section class="panel"><div class="panel-heading"><div><h2>記錄人員</h2><p>多人以「、」分隔。</p></div></div><div class="fields">${methodList().map(k=>`<label class="field"><span class="field-label">${C.methods[k].short}記錄者 <span class="required">必填</span></span><input name="recorder-${k}" data-recorder="${k}" value="${esc(state.recorders[k])}" required placeholder="姓名，可填多人"></label>`).join('')}${field('隊長','leader')}${field('科學指導員','scientist')}</div></section>${entrySettings()}${handboardPhotoPanel()}<p class="form-error" id="meta-error" role="alert"></p><div class="actions">${button('← 選擇探查','step','data-step="0"')}<button class="button primary" type="submit">開始填寫手板 <span class="arrow">→</span></button></div></form>`;}
+function metaErrors(){const m=state.meta,e=[];if(!C.sites.some(s=>s[2]===m.site||s[1]===m.site))e.push('請選擇樣點');if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date))e.push('請填調查日期');if((m.time&&m.time!=='na'&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(m.time))||(!m.time&&(timeParts().hour||timeParts().minute)))e.push('請填完整的氣瓶開始時間，未記錄請將時、分都留白');if(siteId()&&!m.eventDBID&&!selectedSiteDetails().site_code)e.push('樣點尚未設定 siteCode，請聯絡管理員');if(m.depth===''||!Number.isFinite(Number(m.depth))||Number(m.depth)<=0||Number(m.depth)>100)e.push('深度請填 0.1–100 m');for(const [k,n,max] of [['temperature','水溫',45],['visibilityMin','最低能見度',100],['visibilityMax','最高能見度',100]])if(m[k]!==''&&(!Number.isFinite(Number(m[k]))||Number(m[k])<0||Number(m[k])>max))e.push(`${n}請填 0–${max}`);if(m.visibilityMin!==''&&m.visibilityMax!==''&&Number(m.visibilityMin)>Number(m.visibilityMax))e.push('最低能見度不能大於最高能見度');methodList().forEach(k=>{if(!state.recorders[k].trim())e.push(`請填${C.methods[k].short}記錄者`);});if((state.handboardPhotos||[]).some(p=>p.site_id!==siteId()||p.date!==m.date||!state.methods.includes(({line:'line',belt_fish:'fish',belt_invert:'invert'})[p.method])))e.push('手板照片與目前樣點、日期或調查類別不符，請移除後重新上傳');if(photoBusy)e.push('手板照片仍在上傳');return [...e,...extraMetaErrors()];}
 function strip(){return `<section class="survey-strip" aria-label="本支氣瓶"><div><small>樣點</small><b>${esc(siteName())}</b></div><div><small>日期</small><b>${esc(state.meta.date)}</b></div><div><small>氣瓶開始</small><b>${esc(state.meta.time)}</b></div><div><small>深度</small><b>${esc(state.meta.depth)} m</b></div>${button('修改資訊','step','data-step="1"','quiet small')}</section>`;}
 // Entry aliases are a handboard contract, not the database numeric_code lookup.
 const entryBaseCodes=['HC','SC','RKC','NIA','SP','RC','RB','SD','SI','OT'];
@@ -447,15 +456,14 @@ function bleachMarker(p,code){if(!isBleachableCode(code))return '';const status=
 function reviewLineCell(p){const code=canonical(p),shown=reviewMode==='raw'?(state.line[p.key]||null):code;return `<div class="review-cell"><span><small>${reviewMode==='raw'?'原始數字':'轉換代碼'}</small>${reviewValue(shown,reviewMode==='raw'?validCode(shown??''):validCode(code??''))}</span>${bleachMarker(p,code)}</div>`;}
 function reviewLineTable(){const group=pointGroups[reviewGroup]||pointGroups[0];return `<div class="final-zoom-list">${group.map(p=>`<div class="final-zoom-row"><b>${p.p} m</b>${reviewLineCell(p)}</div>`).join('')}</div>`;}
 function reviewBeltTable(k){return `<div class="table-scroll belt-scroll" tabindex="0" role="region" aria-label="${sheetName(k)}對照手板，可上下左右捲動，表頭固定"><table class="slate belt-table"><caption>${sheetName(k)}</caption><colgroup><col class="row-name"><col><col><col><col><col class="sum-col"></colgroup><thead><tr><th scope="col">${k==='impact'?'項目／單位':'類群／體長'}</th>${starts.map((start,s)=>`<th scope="col">第 ${s+1} 段<small>${start}–${start+20} m</small></th>`).join('')}<th scope="col">${k==='impact'?'合計／換算':'合計'}</th></tr></thead><tbody>${rowsFor(k).map(r=>{const applicable=rowApplicable(k,r.id),vals=starts.map((_,s)=>state[k][`${r.id}:${s+1}`]??''),total=applicable?rowSummary(k,r,vals):'未列';return `<tr class="${applicable?'':'row-not-applicable'}"><th class="row-label" scope="row">${esc(r.zh)} ${r.size?`<span class="mini-badge">${esc(r.size)}</span>`:''}<small>${esc(r.name)}${k==='impact'?' · '+(r.type==='count'?'原始件數':r.type==='percent'?'%':'分級'):''}</small></th>${applicable?vals.map(v=>`<td>${reviewValue(v,validNumber(v,r.type))}</td>`).join(''):`<td colspan="4"><span class="review-value">本手板未列</span></td>`}<td class="row-total">${total}</td></tr>`;}).join('')}</tbody></table></div>`;}
-function reviewLinePanel(){
-  return `<div class="review-mode-tabs" role="tablist" aria-label="底質顯示方式"><button type="button" role="tab" aria-selected="${reviewMode==='raw'}" class="${reviewMode==='raw'?'active':''}" data-action="review-mode" data-mode="raw">原始數字</button><button type="button" role="tab" aria-selected="${reviewMode==='canonical'}" class="${reviewMode==='canonical'?'active':''}" data-action="review-mode" data-mode="canonical">轉換代碼（HC／SC）</button></div><div role="tabpanel" aria-label="${reviewMode==='raw'?'原始數字':'轉換代碼'}手板">${substrateHandboard(reviewMode,true)}</div>`;
-}
+function reviewLinePanel(){ return substrateHandboard('raw',true); }
 function reviewTables(){return sheetList().map(k=>k==='line'?`<div id="review-line-panel" data-review-line-panel>${reviewLinePanel()}</div>`:reviewBeltTable(k)).join('');}
 function finalReviewTables(){
   const others=sheetList().filter(k=>k!=='line');
   return `${state.methods.includes('line')?`<section class="review-detail"><h3>底質</h3><div id="review-line-panel" data-review-line-panel>${reviewLinePanel()}</div>${bleachingSummary()}</section>`:''}${others.length?`<details class="review-detail"><summary>查看其他手板</summary>${others.map(reviewBeltTable).join('')}</details>`:''}`;
 }
 async function submitRecord(){
+  if(photoBusy){toast('手板照片仍在上傳，請稍候再送出。');return;}
   if(saving)return;
   if(DEBUG){step=4;render();$('#main').focus();window.scrollTo({top:0});return;}
   if(issues().length){step=3;render();$('#complete-error').textContent='請先處理待補充項目；可先下載草稿。';return;}
@@ -527,6 +535,7 @@ function payload(draft=false){
     format:'reefcheck-web-v4',
     activity_code:state.activityCode,
     ...(m.eventDBID ? {event_db_id:Number(m.eventDBID)} : {}),
+    handboard_photos:(state.handboardPhotos||[]).map(({id,method})=>({id,method})),
     entry_metadata:{weather:m.weather,air_temperature_c:asNumber(m.airTemperature),latitude:asNumber(m.latitude),longitude:asNumber(m.longitude)},
     rkc_bleaching_note:state.rkcNote,
     other_damage_note:state.otherDamageNote,
@@ -538,10 +547,10 @@ function payload(draft=false){
       event_key:event,
       event_id:id,
       site_id:siteId(),
-      site_name_en__lookup:m.site,
+      site_name_en__lookup:selectedSiteDetails().name_en??m.site,
       site_name_zh:siteName(),
       survey_date:m.date,
-      event_time:m.time,
+      event_time:m.time||'na',
       depth_m:m.depth===''?null:Number(m.depth)
     },
     transects:methodList().map(k=>({
@@ -651,7 +660,7 @@ function deleteLocalRecord(id){
   if(!storageFailed)$('#save-status').classList.remove('storage-warning');toast('已刪除此瀏覽器的本機紀錄；資料庫資料未變更。');
 }
 function openDrafts(){modal('本機草稿與紀錄',`<p>此瀏覽器的紀錄，不會跨裝置同步。</p>${records.length?records.slice().reverse().map(r=>`<div class="draft-item"><div>${localRecordSummary(r)}<small>${r.methods.map(k=>C.methods[k].short).join('、')} · ${r.status==='draft'?'草稿':r.status==='needs_review'?'已存・待確認':r.uploaded||r.dbSave?'已存入資料庫':'已完成・本機'}</small></div><div class="draft-actions">${button('開啟','resume',`data-id="${esc(r.id)}"`,'small')}${button('刪除本機','delete-local-record',`data-id="${esc(r.id)}" aria-label="刪除此筆本機紀錄"`,'small danger')}</div></div>`).join(''):'<p>還沒有儲存的紀錄。</p>'}<div class="actions">${button('新增一支氣瓶','new','','primary')}</div>`);}
-function help(){modal('填寫說明',`<ol><li><b>先選探查，再填氣瓶資訊。</b>同一支氣瓶選多種探查，日期、時間、深度與水溫共用；能見度有範圍時填最低與最高，只有一個值時填任一格即可。</li><li><b>底質每次填 5 格：</b>一個子樣區有 40 格。先照手板輸入原始數字，第 5 格填完後不會自動跳轉；請先核對，再按「確認這 5 格，下一組」。系統會先檢查空白與無效代碼。</li><li><b>數字確認後才轉代碼：</b>可用 1–9、0／10、a–c 及 91–98；0、10 與 OT 都會記為 OT，a–c 會保留為 HC-a–HC-c。最後確認可在「原始數字／轉換代碼」切換。</li><li><b>有上下手板：</b>勾選「泥下底質」，切換上／下，依同位置配對。SI(SI) 會記為 SI。</li><li><b>數字確認後逐格標記白化：</b>HC／SC 格會出現圓點；按鈕顯示「點選標記白化」；看到白化時點成實心。完成整張核對並按「完成白化標記」後，其餘珊瑚格才確認為未白化。</li><li><b>Belt 照列填四段。</b>0 表示看過但沒看到；NA 或 - 表示未記錄；魚類與無脊椎每列都需核對；只有罕見生物與環境衝擊仍可勾「本手板未列」。補零按鈕在最後送出旁，只能用於確實調查但未發現的空格。</li><li><b>珊瑚損害與垃圾一律填原始件數。</b>系統依每一段自動換算：0 件＝0 級、1 件＝1 級、2–4 件＝2 級、5 件以上＝3 級。</li><li><b>其他生物優先填實際名稱。</b>只有歷史手板真的只寫 Other 時，才使用「原表只寫 Other」。</li><li><b>檢查確認後存入系統資料庫。</b>若連線中斷仍可本機儲存與下載草稿；NA 需附原因。</li></ol>`);}
+function help(){modal('填寫說明',`<ol><li><b>先選探查，再填氣瓶資訊。</b>同一支氣瓶選多種探查，日期、時間、深度與水溫共用；能見度有範圍時填最低與最高，只有一個值時填任一格即可。</li><li><b>底質每次填 5 格：</b>一個子樣區有 40 格。先照手板輸入原始數字，第 5 格填完後不會自動跳轉；請先核對，再按「確認這 5 格，下一組」。系統會先檢查空白與無效代碼。</li><li><b>數字確認後才轉代碼：</b>可用 1–9、0／10、a–c 及 91–98；0、10 與 OT 都會記為 OT，a–c 會保留為 HC-a–HC-c。核對頁保留原始數字；特定匯出格式才轉換代碼。</li><li><b>有上下手板：</b>勾選「泥下底質」，切換上／下，依同位置配對。SI(SI) 會記為 SI。</li><li><b>數字確認後逐格標記白化：</b>HC／SC 格會出現圓點；按鈕顯示「點選標記白化」；看到白化時點成實心。完成整張核對並按「完成白化標記」後，其餘珊瑚格才確認為未白化。</li><li><b>Belt 照列填四段。</b>0 表示看過但沒看到；NA 或 - 表示未記錄；魚類與無脊椎每列都需核對；只有罕見生物與環境衝擊仍可勾「本手板未列」。補零按鈕在最後送出旁，只能用於確實調查但未發現的空格。</li><li><b>珊瑚損害與垃圾一律填原始件數。</b>系統依每一段自動換算：0 件＝0 級、1 件＝1 級、2–4 件＝2 級、5 件以上＝3 級。</li><li><b>其他生物優先填實際名稱。</b>只有歷史手板真的只寫 Other 時，才使用「原表只寫 Other」。</li><li><b>檢查確認後存入系統資料庫。</b>若連線中斷仍可本機儲存與下載草稿；NA 需附原因。</li></ol>`);}
 function setFieldFocus(html){
   const panel=$('#field-focus');if(!panel)return;panel.hidden=false;
   if(!$('#focus-description'))panel.innerHTML=`<span id="focus-description"></span>${button('此格未記錄 NA','mark-na','','small')}`;
@@ -672,12 +681,15 @@ function handleCell(el){
 }
 document.addEventListener('change',e=>{
   const el=e.target;
+  if(el.matches('[data-handboard-photo]')){void uploadHandboardPhoto(el);return;}
   if(el.dataset.timePart){el.value=setTimePart(el.dataset.timePart,el.value,true);persist();void refreshEnvironment();return;}
+  if(el.dataset.meta==='airTemperature')state.airTemperatureAuto=null;
   if(el.dataset.meta==='site'){state.meta.site=el.value;applySiteCoordinates(true);persist();updateCoordinateFields();invalidateEnvironment();void refreshEnvironment();}
   if(el.dataset.meta==='date')void refreshEnvironment();
+  if(['site','date'].includes(el.dataset.meta)){const panel=$('#handboard-photo-panel');if(panel)panel.outerHTML=handboardPhotoPanel();}
   if(el.name==='depth-choice'){
     selectDepth(el.value);$('#depth-control').innerHTML=depthControl();
-    $('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'填好樣點、日期、時間與深度後，自動產生氣瓶識別。';
+    $('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'選擇有 siteCode 的樣點並填好日期與深度後產生識別；時間未記錄可留白。';
     $(el.value==='other'?'[data-meta="depth"]':`[name="depth-choice"][value="${el.value}"]`).focus();
   }
   if(el.name==='method'){state.methods=[...document.querySelectorAll('[name="method"]:checked')].map(x=>x.value);persist();$('#selection-count').textContent=`已選 ${state.methods.length} 種探查`;}
@@ -688,7 +700,8 @@ document.addEventListener('change',e=>{
   if(el.dataset.toggle){const k=el.dataset.toggle;if(!el.checked&&(k==='mud'?Object.keys(state.down).length:Object.keys(state.bleach).length)){el.checked=true;modal('關閉這張附表？',`<p>已填的資料會保留在草稿，但關閉期間不會放進完成記錄。重新勾選後可以繼續核對。</p><div class="actions">${button('保留附表','close')}${button('確認關閉','disable-extra',`data-extra="${k}"`,'primary')}</div>`);}else{state[k]=el.checked;persist();render();}}
   if(el.id==='acknowledge'){state.ack=el.checked;persist(false);}
 });
-document.addEventListener('input',e=>{const el=e.target;if(el.dataset.timePart){el.value=setTimePart(el.dataset.timePart,el.value);el.setAttribute('aria-invalid',String(el.value!==''&&Number(el.value)>(el.dataset.timePart==='hour'?23:59)));persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'請填完整的 24 小時制開始時間。';return;}if(el.hasAttribute('data-activity-code')){state.activityCode=el.value;state.activity=null;persist();}if(el.dataset.rareDetail){state.rareDetails[el.dataset.rowId]={...(state.rareDetails[el.dataset.rowId]||{}),[el.dataset.rareDetail]:el.value};persist();}if(el.dataset.meta){state.meta[el.dataset.meta]=el.value;if(['latitude','longitude'].includes(el.dataset.meta)){state.coordinateOrigin=null;updateCoordinateFields();}persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'填好樣點、日期、時間與深度後，自動產生氣瓶識別。';}if(el.dataset.recorder){state.recorders[el.dataset.recorder]=el.value;persist();}if(el.dataset.state){state[el.dataset.state]=el.value;persist();if(step===3){$('#review-issues').innerHTML=issueMarkup(issues());$('#acknowledge').checked=false;}}if(el.dataset.cell){const k=el.dataset.cell,key=el.dataset.key,old=state[k][key]||'',v=k==='line'||k==='down'?el.value.trim():normalizeNumber(el.value);state[k][key]=v;if(k==='line'&&validCode(v)&&normalizeCode(v)!==normalizeCode(old)&&state.down[key])delete state.down[key];if(k==='line'&&normalizeCode(old)!==normalizeCode(v))delete state.healthStatus[key];if(k==='line'||k==='down')state.linePhase='entry';if(k==='line'&&/^SI[（(]SI[）)]$/i.test(el.value.trim()))state.down[key]='SI';persist();updateCounters();}});
+document.addEventListener('input',e=>{const el=e.target;if(el.matches('[data-handboard-photo]')){void uploadHandboardPhoto(el);return;}
+  if(el.dataset.timePart){el.value=setTimePart(el.dataset.timePart,el.value);el.setAttribute('aria-invalid',String(el.value!==''&&Number(el.value)>(el.dataset.timePart==='hour'?23:59)));persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'請填完整的 24 小時制開始時間。';return;}if(el.hasAttribute('data-activity-code')){state.activityCode=el.value;state.activity=null;persist();}if(el.dataset.rareDetail){state.rareDetails[el.dataset.rowId]={...(state.rareDetails[el.dataset.rowId]||{}),[el.dataset.rareDetail]:el.value};persist();}if(el.dataset.meta){if(el.dataset.meta==='airTemperature')state.airTemperatureAuto=null;state.meta[el.dataset.meta]=el.value;if(['latitude','longitude'].includes(el.dataset.meta)){state.coordinateOrigin=null;updateCoordinateFields();}persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'選擇有 siteCode 的樣點並填好日期與深度後產生識別；時間未記錄可留白。';}if(el.dataset.recorder){state.recorders[el.dataset.recorder]=el.value;persist();}if(el.dataset.state){state[el.dataset.state]=el.value;persist();if(step===3){$('#review-issues').innerHTML=issueMarkup(issues());$('#acknowledge').checked=false;}}if(el.dataset.cell){const k=el.dataset.cell,key=el.dataset.key,old=state[k][key]||'',v=k==='line'||k==='down'?el.value.trim():normalizeNumber(el.value);state[k][key]=v;if(k==='line'&&validCode(v)&&normalizeCode(v)!==normalizeCode(old)&&state.down[key])delete state.down[key];if(k==='line'&&normalizeCode(old)!==normalizeCode(v))delete state.healthStatus[key];if(k==='line'||k==='down')state.linePhase='entry';if(k==='line'&&/^SI[（(]SI[）)]$/i.test(el.value.trim()))state.down[key]='SI';persist();updateCounters();}});
 document.addEventListener('input',e=>{const el=e.target;if(!['line','down'].includes(el.dataset.cell))return;const issue=updateSubstrateField(el);setFieldFocus(`<b>${esc(el.getAttribute('aria-label'))}</b> · ${esc(issue?issue.message:normalizeCode(el.value)==='NA'?'未記錄，完成前請說明原因。':el.value)}`);});
 document.addEventListener('input',e=>{const el=e.target;if(el.dataset.timePart||['site','date'].includes(el.dataset.meta)||el.hasAttribute('data-activity-code'))invalidateEnvironment();});
 document.addEventListener('focusin',e=>{const el=e.target;if(el.dataset.cell){lastCell=el;el.dataset.previous=state[el.dataset.cell][el.dataset.key]||'';const issue=el.value&&['line','down'].includes(el.dataset.cell)?substrateIssue(el.value,el.dataset.cell==='down'):null;setFieldFocus(`<b>${esc(el.getAttribute('aria-label'))}</b>${issue?' · '+esc(issue.message):''}`);}});
@@ -708,6 +721,7 @@ document.addEventListener('submit',e=>{if(e.target.id==='metadata-form'){e.preve
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;e.preventDefault();
   if(saving)return;
+  if(a==='remove-photo'){state.handboardPhotos=(state.handboardPhotos||[]).filter(p=>p.id!==el.dataset.photo);const url=photoPreviews.get(el.dataset.photo);if(url)URL.revokeObjectURL(url);photoPreviews.delete(el.dataset.photo);persist();render();return;}
   if(a==='refresh-environment'){void refreshEnvironment(true);return;}
   if(a==='delete-local-record'){confirmLocalRecordDeletion(el.dataset.id);return;}
   if(a==='confirm-delete-local-record'){deleteLocalRecord(el.dataset.id);return;}
@@ -793,7 +807,7 @@ async function initApp(){
           s.region||'其他樣點',
           s.name_zh,
           s.name_en||s.name_zh,
-          s.id,{latitude:s.latitude,longitude:s.longitude,cwa_station_id:s.cwa_station_id,cwa_station_name:s.cwa_station_name}
+          s.id,{site_code:s.site_code||'',name_en:s.name_en||'',latitude:s.latitude,longitude:s.longitude,cwa_station_id:s.cwa_station_id,cwa_station_name:s.cwa_station_name}
         ]);
         if(state.meta.site&&applySiteCoordinates(false))persist(false);
         if(step===1)render();
@@ -801,4 +815,22 @@ async function initApp(){
     }
   }catch(_){}
   await refreshEntryBoard();
+}
+
+function handboardPhotoPanel(){
+ const photos=state.handboardPhotos||[];
+ return `<section class="panel" id="handboard-photo-panel"><h2>手板照片</h2><p>每份填報最多 8 張 JPEG／PNG，每張上限 5 MB、2,000 萬像素。先驗證活動並填寫樣點及日期。</p>${methodList().map(k=>`<label class="field">${esc(C.methods[k].short)}手板照片<input type="file" accept="image/jpeg,image/png" data-handboard-photo data-method="${({line:'line',fish:'belt_fish',invert:'belt_invert'})[k]}" ${photoBusy||!state.activity||!siteId()||!state.meta.date||photos.length>=8?'disabled':''}></label>`).join('')}<p role="status" id="photo-status">${photoBusy?'照片上傳中…':photos.length?`已上傳 ${photos.length} 張，送出填報時一併關聯。`:''}</p><div class="handboard-photos">${photos.map(p=>`<figure>${photoPreviews.has(p.id)?`<img src="${photoPreviews.get(p.id)}" alt="手板照片預覽" style="max-width:240px;max-height:180px">`:''}<figcaption>${esc(p.name||'手板照片')} · ${esc(p.date)}<button type="button" data-action="remove-photo" data-photo="${esc(p.id)}">移除關聯</button></figcaption></figure>`).join('')}</div></section>`;
+}
+async function uploadHandboardPhoto(input){
+ const file=input.files?.[0];if(!file||photoBusy)return;
+ const context={id:state.id,site:siteId(),date:state.meta.date,method:input.dataset.method};
+ if(!state.activity||!context.site||!context.date){toast('請先驗證活動並填寫樣點及日期。');input.value='';return;}
+ if(!['image/jpeg','image/png'].includes(file.type)||file.size>5*1024*1024){toast('請選擇 5 MB 以內的 JPEG 或 PNG 圖片。');input.value='';return;}
+ photoBusy=true;input.disabled=true;const status=$('#photo-status');if(status)status.textContent='照片上傳中…';
+ try{
+  const form=new FormData();form.append('photo',file);form.append('activity_code',state.activityCode);form.append('site_id',String(context.site));form.append('survey_date',context.date);form.append('method',context.method);
+  const response=await fetch('/api/public/reef-check/handboard-photos',{method:'POST',body:form,credentials:'include'});const data=await response.json();if(!response.ok)throw Error(data.error||'照片上傳失敗');
+  if(state.id!==context.id||siteId()!==context.site||state.meta.date!==context.date)throw Error('樣點或日期已變更，請重新選擇照片。');
+  state.handboardPhotos??=[];state.handboardPhotos.push({...data,name:file.name,site_id:context.site,date:context.date});photoPreviews.set(data.id,URL.createObjectURL(file));persist();photoBusy=false;render();
+ }catch(error){const status=$('#photo-status');if(status)status.textContent=error.message;input.disabled=false;input.value='';}finally{photoBusy=false;}
 }

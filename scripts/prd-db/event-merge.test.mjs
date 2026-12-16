@@ -34,3 +34,13 @@ test('diff does not submit unresolved fields and restores previous manual resolu
  const restored=await setup(review)
  try{assert.equal(restored.root.querySelector('[data-choice]').value,'custom');assert.equal(restored.root.querySelector('[data-custom]').value,'8');assert.equal(restored.root.querySelector('[data-result]').textContent,'8');const input=restored.root.querySelector('[data-custom]');input.value='0';input.oninput();assert.equal(restored.root.querySelector('[data-result]').textContent,'0')}finally{restored.dom.window.close()}
 })
+
+test('reviewed corrections retain review wording and source images and change history are readable',async()=>{
+ const r=fixture();r.event.review_status='confirmed';r.merger_name='第一位';r.confirmer_name='第二位';r.history=[{action:'edit',actor_name:'編輯者',created_at:'2026-12-15',result:{entry_metadata:{latitude:22.4}},submission_ids:[3]}]
+ r.submissions[0].payload={handboard_photos:[{id:'00000000-0000-4000-8000-000000000001',method:'line'}]}
+ const f=await setup(r);try{
+  assert.match(f.root.textContent,/兩位核對完成/);assert.match(f.root.textContent,/儲存修改（保留核對紀錄）/)
+  assert.equal(f.root.querySelector('[data-confirm-merge]'),null);assert.match(f.root.textContent,/修改草稿 · 編輯者/)
+  assert.equal(f.root.querySelector('.handboard-photos img').getAttribute('src'),'/api/admin/reef-check-data/handboard-photos/00000000-0000-4000-8000-000000000001')
+ }finally{f.dom.window.close()}
+})

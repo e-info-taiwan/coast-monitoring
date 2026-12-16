@@ -38,7 +38,7 @@ test('edit selection remains canonical OT and preserves explicit original 0 or 1
   assert.match(html, /底質：NA[^>]*>NA<\/span>/)
 })
 
-test('raw/code tabs retain original tokens, canonical edit values and bleaching labels', async () => {
+test('raw-only display retains original tokens and bleaching labels even for old stored mode', async () => {
   const render = await board()
   const points = [point('0'), {...point('A'), id: 62, position_m: 61.5, substrate_code: 'HC-a', health_status: 'bleached'}]
   const before = JSON.stringify(points)
@@ -46,11 +46,12 @@ test('raw/code tabs retain original tokens, canonical edit values and bleaching 
     const html = render(points, false, mode, true)
     assert.match(html, /data-board-raw="0" data-board-code="OT"/)
     assert.match(html, /data-board-raw="A" data-board-code="HC-a"/)
-    assert.match(html, mode === 'raw' ? />0<\/span>/ : />OT<\/span>/)
-    assert.match(html, mode === 'raw' ? />A<\/span><small>已白化<\/small>/ : />HC-a<\/span><small>已白化<\/small>/)
+    assert.match(html, />0<\/span>/)
+    assert.match(html, />A<\/span><small>已白化<\/small>/)
+    assert.doesNotMatch(html, /data-board-mode|role="tablist"/)
     const edit = render(points, true, mode, true)
     assert.match(edit, /<option value="OT" data-board-raw="0 OT" data-board-code="OT" selected>/)
-    assert.match(edit, mode === 'raw' ? /selected>0 OT<\/option>/ : /selected>OT<\/option>/)
+    assert.match(edit, /selected>0 OT<\/option>/)
   }
   assert.equal(JSON.stringify(points), before)
 })

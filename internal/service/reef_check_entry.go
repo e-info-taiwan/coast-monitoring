@@ -86,7 +86,7 @@ func (s *ReefCheckSurveySubmission) validateTabletEntry() error {
 	if s.Event.SiteID <= 0 {
 		return bad("請選正式樣點")
 	}
-	if _, err := time.Parse("15:04", s.Event.EventTime); err != nil {
+	if _, err := NormalizeReefEventTime(s.Event.EventTime); err != nil {
 		return bad("缺少有效氣瓶開始時間")
 	}
 	m := s.EntryMetadata
@@ -251,6 +251,20 @@ func (s *ReefCheckSurveySubmission) validateTabletEntry() error {
 	}
 	if unknown && strings.TrimSpace(s.MissingReason) == "" {
 		return bad("NA 需附未記錄原因")
+	}
+	return nil
+}
+
+func (m ReefCheckEntryMetadata) Validate() error {
+	bad := func(s string) error { return fmt.Errorf("%w: %s", ErrValidation, s) }
+	if (m.Latitude == nil) != (m.Longitude == nil) {
+		return bad("觀測經緯度需同時填寫")
+	}
+	if m.Latitude != nil && (!finite(*m.Latitude) || !finite(*m.Longitude) || *m.Latitude < -90 || *m.Latitude > 90 || *m.Longitude < -180 || *m.Longitude > 180) {
+		return bad("觀測經緯度範圍無效")
+	}
+	if m.AirTemperature != nil && (!finite(*m.AirTemperature) || *m.AirTemperature < -20 || *m.AirTemperature > 60) {
+		return bad("氣溫範圍無效")
 	}
 	return nil
 }

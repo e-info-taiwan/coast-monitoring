@@ -35,7 +35,7 @@ class Element {
   remove() { this.isConnected = false }
 }
 
-async function setup({stations = [{id: '1106', name_zh: '龍洞', area_name: '東北部', station_type: '浮標'}], temperature = async () => ({sea_temp_c: 26.5})} = {}) {
+async function setup({stations = [{id: '1106', name_zh: '龍洞', area_name: '東北部', station_type: '浮標'}], temperature = async path => new URLSearchParams(path.split("?")[1]).get("site_id")==="2"?{air_temperature_c:null,message:"未配對氣溫測站"}:{air_temperature_c:26.5,station_id:"C0R880",station_name:"後壁湖",message:"已取得氣溫，手動值優先"}} = {}) {
   const calls = []
   let overlay
   const panel = new Element()
@@ -50,7 +50,7 @@ async function setup({stations = [{id: '1106', name_zh: '龍洞', area_name: '�
     calls.push({path, options})
     if (path.endsWith('/stations')) { if (stations instanceof Error) throw stations; return stations }
     if (path.endsWith('/sites')) return [{id: 1, name_zh: '樣點 A', cwa_station_id: '1106'}, {id: 2, name_zh: '樣點 B'}, {id: 3, name_zh: '樣點 C', cwa_station_id: '1200'}]
-    if (path.includes('/sea-temp?')) return temperature(path)
+    if (path.includes('/air-temperature?')) return temperature(path)
     if (options?.method === 'POST') return {event: {id: 9}}
     if (path.endsWith('/events/9')) return {event: {id: 9, event_time: '09:00'}, transects: []}
     return []
@@ -61,94 +61,38 @@ async function setup({stations = [{id: '1106', name_zh: '龍洞', area_name: '�
   return {overlay, calls, panel, node: id => overlay.querySelector(`#${id}`)}
 }
 
-test('station array/id/name and sea_temp_c populate the form and submitted event', async () => {
-  const {overlay, node, calls, panel} = await setup()
-  assert.match(panel.innerHTML, /href="\/admin\/#public_content:activity"/)
-  assert.doesNotMatch(overlay.innerHTML, /<select name="cwa_station_id"/)
-  assert.equal(node('rd-create-station').value, '')
-  assert.equal(node('rd-fetch-temp-btn').disabled, true)
-  assert.match(overlay.innerHTML, /type="submit"[^>]*>建立場次/)
-  node('rd-create-site').value = '1'
-  node('rd-create-site').handlers.change()
-  await tick()
-  assert.equal(node('rd-create-station').value, '1106')
-  assert.equal(node('rd-create-station-display').value, '龍洞 (1106)')
-  assert.equal(node('rd-create-water-temp').value, '26.5')
-  assert.match(calls.find(c => c.path.includes('/sea-temp?')).path, /station_id=1106/)
-  const form = node('rd-dialog-form')
-  form.data = {site_id: '1', survey_date: '2026-11-04', event_time: '09:00', depth_m: '5', methods: ['line'], fish_size_mode: 'split', cwa_station_id: node('rd-create-station').value, water_temp_c: node('rd-create-water-temp').value}
-  await form.onsubmit({preventDefault() {}})
-  const sent = calls.find(c => c.options?.method === 'POST').options.body
-  assert.equal(sent.cwa_station_id, '1106')
-  assert.equal(sent.water_temp_c, 26.5)
-  assert.equal(overlay.isConnected, false)
+test('site-linked air temperature populates the separate field and submitted metadata',async()=>{
+ const {overlay,node,calls,panel}=await setup()
+ assert.match(panel.innerHTML,/href="\/admin\/#public_content:activity"/)
+ assert.doesNotMatch(overlay.innerHTML,/查詢海溫|rd-station-override/)
+ node('rd-create-site').value='1';node('rd-create-time').value='09:30';node('rd-create-site').handlers.change();await tick()
+ assert.equal(node('rd-create-air-temp').value,'26.5');assert.equal(node('rd-create-water-temp').value,'')
+ assert.equal(node('rd-create-station-display').value,'後壁湖 (C0R880)')
+ assert.match(calls.find(c=>c.path.includes('/air-temperature?')).path,/site_id=1/)
+ const form=node('rd-dialog-form');form.data={site_id:'1',survey_date:'2026-11-04',event_time:'09:30',depth_m:'5',methods:['line'],fish_size_mode:'split',air_temperature_c:'26.5',water_temp_c:'24',latitude:'22.3',longitude:'120.4'}
+ await form.onsubmit({preventDefault(){}})
+ const sent=calls.find(c=>c.options?.method==='POST').options.body
+ assert.equal(sent.water_temp_c,24);assert.equal(sent.entry_metadata.air_temperature_c,26.5);assert.equal(sent.entry_metadata.latitude,22.3);assert.equal(sent.sea_temp_source,'manual');assert.equal(overlay.isConnected,false)
 })
-
-test('switching to an unlinked site clears station, automatic temperature and pending results', async () => {
-  let resolve
-  const {node} = await setup({temperature: () => new Promise(r => { resolve = r })})
-  node('rd-create-site').value = '1'
-  node('rd-create-site').handlers.change()
-  node('rd-create-site').value = '2'
-  node('rd-create-site').handlers.change()
-  resolve({sea_temp_c: 28})
-  await tick()
-  assert.equal(node('rd-create-station').value, '')
-  assert.equal(node('rd-create-water-temp').value, '')
-  assert.equal(node('rd-fetch-temp-btn').disabled, true)
-  assert.match(node('rd-cwa-station-hint').textContent, /尚未設定/)
+test('site change clears automatic air temperature; a manual value including zero survives',async()=>{
+ const {node}=await setup();const change=async value=>{node('rd-create-site').value=value;node('rd-create-site').handlers.change();await tick()}
+ await change('1');assert.equal(node('rd-create-air-temp').value,'26.5')
+ await change('2');assert.equal(node('rd-create-air-temp').value,'');assert.equal(node('rd-create-station-display').value,'未配對氣溫測站')
+ node('rd-create-air-temp').value='0';node('rd-create-air-temp').oninput();await change('1');assert.equal(node('rd-create-air-temp').value,'0')
 })
-
-test('only the selected site station is shown and queried, even when other stations exist', async () => {
-  const {node, calls, overlay} = await setup({stations: [{id: '1106', name_zh: '龍洞'}, {id: '1200', name_zh: '另一測站'}]})
-  assert.doesNotMatch(overlay.innerHTML, /另一測站/)
-  for (const [site, id, name] of [['1', '1106', '龍洞'], ['3', '1200', '另一測站']]) {
-    node('rd-create-site').value = site
-    node('rd-create-site').handlers.change()
-    await tick()
-    assert.equal(node('rd-create-station').value, id)
-    assert.equal(node('rd-create-station-display').value, `${name} (${id})`)
-    assert.match(calls.at(-1).path, new RegExp(`station_id=${id}`))
-  }
+test('late station response cannot overwrite the current site or manually entered air temperature',async()=>{
+ const requests=[];const {node}=await setup({temperature:()=>new Promise(resolve=>requests.push(resolve))})
+ node('rd-create-site').value='1';node('rd-create-site').handlers.change()
+ node('rd-create-site').value='2';node('rd-create-site').handlers.change()
+ requests[1]({station_id:null,air_temperature_c:null,message:'未配對氣溫測站'});await tick()
+ requests[0]({station_id:'OLD',station_name:'舊站',air_temperature_c:28});await tick()
+ assert.equal(node('rd-create-station-display').value,'未配對氣溫測站');assert.equal(node('rd-create-air-temp').value,'')
+ node('rd-create-site').value='1';node('rd-create-site').handlers.change();node('rd-create-air-temp').value='29';node('rd-create-air-temp').oninput()
+ requests[2]({station_id:'NEW',station_name:'新站',air_temperature_c:26});await tick();assert.equal(node('rd-create-air-temp').value,'29')
 })
-
-test('unavailable mapped station never falls back to an unrelated station', async () => {
-  const {node, calls} = await setup({stations: [{id: '1200', name_zh: '另一測站'}]})
-  node('rd-create-site').value = '1'
-  node('rd-create-site').handlers.change()
-  await tick()
-  assert.equal(node('rd-create-station').value, '')
-  assert.equal(node('rd-create-station-display').value, '對應測站目前不可用')
-  assert.equal(node('rd-fetch-temp-btn').disabled, true)
-  assert.equal(calls.some(c => c.path.includes('/sea-temp?')), false)
-})
-
-test('automatic temperatures are cleared on site change; manual values are retained', async () => {
-  const {node} = await setup()
-  const changeSite = async value => { node('rd-create-site').value = value; node('rd-create-site').handlers.change(); await tick() }
-  await changeSite('1')
-  assert.equal(node('rd-create-water-temp').value, '26.5')
-  await changeSite('2')
-  assert.equal(node('rd-create-water-temp').value, '')
-  node('rd-create-water-temp').value = '24.0'
-  await changeSite('1')
-  assert.equal(node('rd-create-water-temp').value, '24.0')
-  assert.match(node('rd-cwa-temp-hint').textContent, /保留手動/)
-})
-
-test('empty stations and load errors are visible without blocking event creation', async () => {
-  for (const [stations, message] of [[[], /目前沒有可用測站/], [null, /目前沒有可用測站/], [new Error('連線失敗'), /無法載入測站清單：連線失敗/]]) {
-    const {overlay} = await setup({stations})
-    assert.match(overlay.innerHTML, message)
-    assert.match(overlay.innerHTML, />建立場次</)
-  }
-})
-
-test('no observation leaves temperature empty and reports missing data', async () => {
-  const {node} = await setup({temperature: async () => ({sea_temp_c: null})})
-  node('rd-create-site').value = '1'
-  node('rd-create-site').handlers.change()
-  await tick()
-  assert.equal(node('rd-create-water-temp').value, '')
-  assert.match(node('rd-cwa-temp-hint').textContent, /無該日海溫記錄/)
+test('missing air temperature and request errors allow manual data entry',async()=>{
+ for(const temperature of [async()=>({air_temperature_c:null,message:'當日沒有可用氣溫'}),async()=>{throw Error('來源暫停')}]){
+  const {node,overlay}=await setup({temperature});node('rd-create-site').value='1';node('rd-create-site').handlers.change();await tick()
+  assert.equal(node('rd-create-air-temp').value,'');assert.match(node('rd-cwa-temp-hint').textContent,/沒有可用氣溫|氣溫查詢失敗/);assert.match(overlay.innerHTML,/>建立場次</)
+ }
 })

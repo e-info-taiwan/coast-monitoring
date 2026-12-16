@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,6 +137,9 @@ type ReefDataParticipant struct {
 }
 
 type ReefDataSite struct {
+	ReefLocationID      *int       `json:"reef_location_id"`
+	ReefLocationName    string     `json:"reef_location_name"`
+	SiteCode            string     `json:"site_code"`
 	CWAStationSource    string     `json:"cwa_station_source"`
 	CWAStationUpdatedAt *time.Time `json:"cwa_station_updated_at"`
 	CWAStationUpdatedBy *string    `json:"cwa_station_updated_by"`
@@ -155,6 +157,8 @@ type ReefDataSite struct {
 }
 
 type ReefDataSiteInput struct {
+	ReefLocationID      *int     `json:"reef_location_id,omitempty"`
+	SiteCode            *string  `json:"site_code,omitempty"`
 	CWAStationUpdatedBy string   `json:"-"`
 	Region              string   `json:"region"`
 	County              string   `json:"county"`
@@ -266,22 +270,26 @@ type ReefDataParticipantInput struct {
 }
 
 type ReefDataCreateInput struct {
-	ActivityID        *int     `json:"activity_id,omitempty"`
-	TemperatureSource string   `json:"sea_temp_source,omitempty"`
-	FishSizeMode      string   `json:"fish_size_mode"`
-	SiteID            int      `json:"site_id"`
-	SurveyDate        string   `json:"survey_date"`
-	StartDate         string   `json:"start_date,omitempty"`
-	EndDate           string   `json:"end_date,omitempty"`
-	EventTime         string   `json:"event_time"`
-	DepthM            float64  `json:"depth_m"`
-	Label             string   `json:"label,omitempty"`
-	Methods           []string `json:"methods"`
-	CWAStationID      *string  `json:"cwa_station_id,omitempty"`
-	WaterTemp         *float64 `json:"water_temp_c,omitempty"`
+	EntryMetadata     ReefCheckEntryMetadata `json:"entry_metadata"`
+	ActivityID        *int                   `json:"activity_id,omitempty"`
+	TemperatureSource string                 `json:"sea_temp_source,omitempty"`
+	FishSizeMode      string                 `json:"fish_size_mode"`
+	SiteID            int                    `json:"site_id"`
+	SurveyDate        string                 `json:"survey_date"`
+	StartDate         string                 `json:"start_date,omitempty"`
+	EndDate           string                 `json:"end_date,omitempty"`
+	EventTime         string                 `json:"event_time"`
+	DepthM            float64                `json:"depth_m"`
+	Label             string                 `json:"label,omitempty"`
+	Methods           []string               `json:"methods"`
+	CWAStationID      *string                `json:"cwa_station_id,omitempty"`
+	WaterTemp         *float64               `json:"water_temp_c,omitempty"`
 }
 
 func (c *ReefDataCreateInput) Validate(validSiteIDs map[int]bool) error {
+	if err := c.EntryMetadata.Validate(); err != nil {
+		return err
+	}
 	if c.ActivityID != nil && *c.ActivityID <= 0 {
 		return fmt.Errorf("%w: 活動編號無效", ErrValidation)
 	}
@@ -297,9 +305,11 @@ func (c *ReefDataCreateInput) Validate(validSiteIDs map[int]bool) error {
 	if c.EndDate == "" {
 		c.EndDate = c.StartDate
 	}
-	if _, err := time.Parse("15:04", strings.ReplaceAll(c.EventTime, "-", ":")); err != nil {
-		return fmt.Errorf("%w: 請填氣瓶開始時間 HH:MM", ErrValidation)
+	normalizedTime, err := NormalizeReefEventTime(c.EventTime)
+	if err != nil {
+		return err
 	}
+	c.EventTime = normalizedTime
 	if !finite(c.DepthM) || c.DepthM <= 0 || c.DepthM > 100 {
 		return fmt.Errorf("%w: 水深必須介於 0–100 公尺", ErrValidation)
 	}
@@ -408,6 +418,7 @@ type ReefCheckMudAuditInput struct {
 }
 
 type ReefCheckSurveySubmission struct {
+	HandboardPhotos    []HandboardPhoto                  `json:"handboard_photos"`
 	EventDBID          *int                              `json:"event_db_id,omitempty"`
 	ActivityCode       string                            `json:"activity_code"`
 	EntryMetadata      ReefCheckEntryMetadata            `json:"entry_metadata"`
@@ -428,6 +439,12 @@ type ReefCheckSurveySubmission struct {
 }
 
 func (s *ReefCheckSurveySubmission) Validate() error {
+	if err := ValidateHandboardPhotos(s.HandboardPhotos, s.Transects); err != nil {
+		return err
+	}
+	if err := s.EntryMetadata.Validate(); err != nil {
+		return err
+	}
 	bad := func(msg string) error { return fmt.Errorf("%w: %s", ErrValidation, msg) }
 	for i := range s.Transects {
 		t := &s.Transects[i]

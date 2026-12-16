@@ -208,7 +208,7 @@ func TestReefDataMaterializeSurvey(t *testing.T) {
 	repo := NewReefDataRepository(tx)
 
 	var siteID int
-	if err = tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en) VALUES('Submit fixture','SubmitFixture') RETURNING id`).Scan(&siteID); err != nil {
+	if err = tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Submit fixture','SubmitFixture','TEST-SubmitFixture') RETURNING id`).Scan(&siteID); err != nil {
 		t.Fatal(err)
 	}
 	sub := service.ReefCheckSurveySubmission{

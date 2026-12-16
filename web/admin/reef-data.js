@@ -44,8 +44,6 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
     sites: [],
     users: [],
     divers: [],
-    cwaStations: [],
-    cwaStationsError: "",
     error: "",
     loading: false,
     loaded: false,
@@ -59,7 +57,6 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
     search: "",
     page: 0,
     editing: false,
-    boardMode: "raw",
     saving: false,
     exporting: false,
     notice: "",
@@ -92,20 +89,6 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
       s.sites = (await apiFetch("/admin/reef-check-data/sites")) || []
     }
     return s.sites
-  }
-
-  async function getCWAStations() {
-    if (!s.cwaStations.length) {
-      s.cwaStationsError = ""
-      try {
-        const res = await apiFetch("/admin/cwa-marine/stations")
-        s.cwaStations = res || []
-      } catch (err) {
-        s.cwaStationsError = `無法載入測站清單：${err.message || "請稍後重試"}。可先手動填寫水溫，或關閉視窗後重新開啟以重試。`
-        s.cwaStations = []
-      }
-    }
-    return s.cwaStations
   }
 
   async function getParticipantsLookup() {
@@ -185,7 +168,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         <div><strong>${sites.length}</strong><span>有觀測的樣點</span></div>
       </div>
       <form id="rd-filters" class="rd-filters">
-        <label>審核狀態<select name="review_status">${[["","全部審核狀態"],["pending","待合併"],["merged","已合併"],["confirmed","確定"]].map(([v,l])=>`<option value="${v}" ${s.review_status===v?"selected":""}>${l}</option>`).join("")}</select></label><label>發布狀態<select name="publication_status">${[["published","已發布"],["draft","草稿"],["archived","封存"],["all","全部"]].map(([v,l])=>`<option value="${v}" ${s.publication_status===v?"selected":""}>${l}</option>`).join("")}</select></label>
+        <label>審核狀態<select name="review_status">${[["","全部審核狀態"],["pending","待第一位核對"],["merged","待第二位核對"],["confirmed","兩位核對完成"]].map(([v,l])=>`<option value="${v}" ${s.review_status===v?"selected":""}>${l}</option>`).join("")}</select></label><label>發布狀態<select name="publication_status">${[["published","已發布"],["draft","草稿"],["archived","封存"],["all","全部"]].map(([v,l])=>`<option value="${v}" ${s.publication_status===v?"selected":""}>${l}</option>`).join("")}</select></label>
         <label>活動<select name="activity_id">${options([...new Map(s.events.filter(e=>e.activity_id).map(e=>[e.activity_id,[e.activity_id,e.activity_name||`活動 ${e.activity_id}`]])).values()],s.activity_id,"全部活動")}</select></label>
         <label>場次編號（逗號分隔）<input name="event_ids" value="${esc(s.event_ids)}"></label>
         <label>日期<input name="survey_date" type="date" value="${esc(s.survey_date)}"></label>
@@ -207,8 +190,8 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
           <td><strong>${esc(e.site_name)}</strong><small>${esc(e.site_english)} · ${esc(e.county || e.region)}</small></td>
           <td>${number(e.depth_m)} m</td>
           <td><div class="rd-tags">${e.methods.map(m => `<span>${esc(methods[m] || m)}</span>`).join("")}</div></td>
-          <td>${e.publication_status==="published"&&!e.submission_count&&!e.has_working_result?"正式版本":esc(({pending:"待合併",merged:"已合併",confirmed:"確定"})[e.review_status]||"待合併")} · ${esc(({published:"已發布",draft:"草稿",archived:"封存"})[e.publication_status]||"草稿")}<small>${e.submission_count||0} 份待處理紀錄</small></td>
-          <td class="rd-event-actions">${onReviewEvent?`<button class="primary-button rd-event-action" data-review-event="${e.id}" data-review-action="${e.publication_status==="published"&&!e.submission_count?"edit":"review"}">${e.publication_status==="published"?(e.submission_count?"處理修改草稿":"修改"):e.review_status==="merged"?"確認":e.review_status==="confirmed"?"發布":"合併與審核"}</button> `:""}<button class="tiny-button rd-event-action" data-event="${e.id}" aria-label="查看 ${esc(e.event_id)}">查看</button></td>
+          <td>${e.publication_status==="published"&&!e.submission_count&&!e.has_working_result?"正式版本":esc(({pending:"待第一位核對",merged:"待第二位核對",confirmed:"兩位核對完成"})[e.review_status]||"待第一位核對")} · ${esc(({published:"已發布",draft:"草稿",archived:"封存"})[e.publication_status]||"草稿")}<small>${e.submission_count||0} 份待處理紀錄</small></td>
+          <td class="rd-event-actions">${onReviewEvent?`<button class="primary-button rd-event-action" data-review-event="${e.id}" data-review-action="${e.publication_status==="published"&&!e.submission_count?"edit":"review"}">${e.publication_status==="published"?(e.submission_count?"處理修改草稿":"修改"):e.review_status==="merged"?"第二位核對":e.review_status==="confirmed"?"發布":"第一位核對"}</button> `:""}<button class="tiny-button rd-event-action" data-event="${e.id}" aria-label="查看 ${esc(e.event_id)}">查看</button></td>
         </tr>`).join("")) : '<div class="empty-state">沒有符合條件的場次。</div>'}
       <div class="rd-pagination">
         <button class="tiny-button" id="rd-prev" ${s.page === 0 ? "disabled" : ""}>上一頁</button>
@@ -289,7 +272,6 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
       const detail = await apiFetch(`/admin/reef-check-data/events/${id}`)
       if (request !== requestID || current !== panel) return
       s.detail = detail
-      s.boardMode = "raw"
       s.transectID = detail.transects?.[0]?.id || null
       s.notice = ""
       renderDetail()
@@ -344,6 +326,8 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         <div><dt>出動 Survey #${e.survey_id}</dt><dd>${esc(e.start_date)} ～ ${esc(e.end_date)}<small>${esc(e.label)}</small></dd></div>
         <div><dt>調查地點</dt><dd>${esc([e.region, e.county, e.location].filter(Boolean).join(" / "))}<small>${esc(e.site_english)}</small></dd></div>
         <div><dt>場次時間</dt><dd>${e.event_time === "na" ? "未記錄" : esc(e.event_time.replaceAll("-", ":"))}</dd></div>
+        <div><dt>觀測座標</dt><dd>${e.entry_metadata?.latitude == null || e.entry_metadata?.longitude == null ? "未提供觀測座標" : `${esc(e.entry_metadata.latitude)}, ${esc(e.entry_metadata.longitude)}`}</dd></div>
+        <div><dt>氣溫</dt><dd>${number(e.entry_metadata?.air_temperature_c)} °C</dd></div>
         <div><dt>樣點座標</dt><dd>${e.latitude == null || e.longitude == null ? "未提供座標" : `${esc(e.latitude)}, ${esc(e.longitude)}`}</dd></div>
         <div><dt>氣象署測站</dt><dd>${e.cwa_station_name ? `${esc(e.cwa_station_name)} <small>(${esc(e.cwa_station_id)})</small>` : (e.cwa_station_id ? esc(e.cwa_station_id) : "未指定測站")}</dd></div>
       </dl>
@@ -472,45 +456,10 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
  return `<input class="rd-number" type="text" inputmode="decimal" data-kind="${kind}" data-id="${row.id}" aria-label="${esc(label)}" value="${na?"NA":esc(value)}" min="0" ${max != null ? `max="${max}"` : ""} step="${integer ? "1" : "any"}" required>`
   }
 
-  function bindBoardTabs(board) {
-    const tabs = [...panel.querySelectorAll("[data-board-mode]")]
-    function select(tab) {
-      s.boardMode = tab.dataset.boardMode
-      const showCode = s.boardMode === "code"
-      for (const item of tabs) {
-        item.setAttribute("aria-selected", String(item === tab))
-        item.tabIndex = item === tab ? 0 : -1
-      }
-      board.setAttribute("aria-labelledby", tab.id)
-      board.querySelectorAll("[data-board-heading]").forEach(cell => {
-        cell.textContent = showCode ? "代碼" : "數字"
-      })
-      board.querySelectorAll("[data-board-raw]").forEach(cell => {
-        cell.textContent = showCode ? cell.dataset.boardCode : cell.dataset.boardRaw
-      })
-    }
-    for (const tab of tabs) {
-      tab.onclick = () => select(tab)
-      tab.onkeydown = event => {
-        let next
-        switch (event.key) {
-          case "ArrowRight":
-          case "ArrowLeft": next = tabs.find(item => item !== tab); break
-          case "Home": next = tabs[0]; break
-          case "End": next = tabs[tabs.length - 1]; break
-          default: return
-        }
-        event.preventDefault()
-        select(next)
-        next.focus()
-      }
-    }
-  }
-
   function substrateBoard(points, layer, pointMarks) {
     const starts = [0, 25, 50, 75]
     const surface = layer === "surface"
-    const showCode = surface && s.boardMode === "code"
+    const showCode = false
     const layerName = surface ? "表層" : "下層"
     function displayAttrs(raw, code) {
       return surface ? `data-board-raw="${esc(raw)}" data-board-code="${esc(code)}"` : ""
@@ -562,10 +511,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
       </table></div>
       ${extra.length ? table(["表外點位", "距離（m）", "底質"], extra.map(p => `<tr><td>第 ${esc(p.segment)} 段</td><td>${esc(p.position_m)}</td><td>${reading(p)}</td></tr>`).join("")) : ""}`
     if (!surface) return board
-    return `<div class="rd-board-tabs" role="tablist" aria-label="表層底質顯示方式">
-      ${[["raw", "原始數字"], ["code", "轉換代碼（HC／SC）"]].map(([mode, title]) =>
-        `<button type="button" role="tab" id="rd-mode-${mode}" data-board-mode="${mode}" aria-selected="${s.boardMode === mode}" aria-controls="rd-surface-board" tabindex="${s.boardMode === mode ? 0 : -1}">${title}</button>`).join("")}
-    </div><div id="rd-surface-board" role="tabpanel" aria-labelledby="rd-mode-${s.boardMode}">${board}</div>`
+    return `<div id="rd-surface-board">${board}</div>`
   }
 
   function line(t) {
@@ -798,12 +744,10 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
 
   async function showCreateEventModal() {
     let sites = []
-    let stations = []
     let activities=[]
     try {
-      [sites, stations,activities] = await Promise.all([
+      [sites,activities] = await Promise.all([
         getSites(),
-        getCWAStations(),
         apiFetch("/admin/public-content/activity"),
       ])
     } catch (err) {
@@ -843,26 +787,14 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         魚類體長模式<select name="fish_size_mode"><option value="split">分體長</option><option value="combined">不分體長</option></select>
       </label><label>
         場次時間 (Event Time)
-        <input type="text" name="event_time" id="rd-create-time" value="09:00" placeholder="例如 09:00">
-        <small class="meta-line">請填此支氣瓶的開始時間</small>
+        <input type="text" name="event_time" id="rd-create-time" value="" placeholder="例如 09:00；未記錄可留白">
+        <small class="meta-line">未記錄時間可留白，場次 ID 使用 na</small>
       </label>
-      <label>
-        氣象署海象測站 (CWA Station)
-        <input type="text" id="rd-create-station-display" value="請先選擇樣點" readonly aria-describedby="rd-cwa-station-hint">
-        <input type="hidden" name="cwa_station_id" id="rd-create-station">
-        <input type="hidden" name="sea_temp_source" id="rd-temperature-source" value="manual">
-        <button type="button" id="rd-station-override">變更本次測站</button>
-        <select id="rd-station-override-select" aria-label="本次觀測測站" hidden><option value="">請選擇</option></select>
-        <small class="meta-line" id="rd-cwa-station-hint" role="status">${esc(s.cwaStationsError || (stations.length ? "依選擇的樣點自動帶入對應測站。" : "目前沒有可用測站，請先同步氣象署測站資料；水溫可手動填寫。"))}</small>
-      </label>
-      <label>
-        當日水溫 (°C)
-        <div style="display:flex;gap:0.5rem;align-items:center;">
-          <input type="number" name="water_temp_c" id="rd-create-water-temp" step="0.1" min="0" max="45" placeholder="例如 26.5" style="flex:1;">
-          <button type="button" class="tiny-button" id="rd-fetch-temp-btn" style="white-space:nowrap;" disabled>查詢海溫</button>
-        </div>
-        <small class="meta-line" id="rd-cwa-temp-hint">選擇有對應測站的樣點與日期後，系統將自動查詢海溫；也可手動填寫水溫。</small>
-      </label>
+      <label>氣象署氣溫測站<input type="text" id="rd-create-station-display" readonly value="請先選擇樣點"></label>
+      <label>氣溫（°C）<input type="number" name="air_temperature_c" id="rd-create-air-temp" step="0.1" min="-20" max="60"><button type="button" id="rd-fetch-temp-btn" class="tiny-button">查詢氣溫</button><small id="rd-cwa-temp-hint" role="status">依樣點配對的氣溫測站查詢；手動值優先。</small></label>
+      <label>手板實測水溫（°C）<input type="number" name="water_temp_c" id="rd-create-water-temp" step="0.1" min="0" max="45"></label>
+      <label>觀測緯度<input type="number" name="latitude" step="any" min="-90" max="90"></label>
+      <label>觀測經度<input type="number" name="longitude" step="any" min="-180" max="180"></label>
       <label>
         水深 (Depth m) *
         <input type="number" name="depth_m" step="0.1" min="0.1" max="100" value="5.0" required>
@@ -889,118 +821,29 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         const siteSel = overlay.querySelector("#rd-create-site")
         const dateInput = overlay.querySelector("#rd-create-date")
         const timeInput = overlay.querySelector("#rd-create-time")
-        const stationInput = overlay.querySelector("#rd-create-station")
-        const stationDisplay = overlay.querySelector("#rd-create-station-display")
-        const tempInput = overlay.querySelector("#rd-create-water-temp")
-        const fetchBtn = overlay.querySelector("#rd-fetch-temp-btn")
-        const hintP = overlay.querySelector("#rd-cwa-temp-hint")
-        const stationHint = overlay.querySelector("#rd-cwa-station-hint")
-
-        let fetchSeq = 0
-        let autoFilledTemperature = null
-        async function fetchSeaTemp() {
-          const currentSeq = ++fetchSeq
-          if (autoFilledTemperature !== null && tempInput.value === autoFilledTemperature) {
-            tempInput.value = ""
-          }
-          autoFilledTemperature = null
-          const stationId = stationInput.value.trim()
-          const dateVal = dateInput?.value?.trim()
-          const timeVal = timeInput?.value?.trim() || "09:00"
-
-          if (!stationId || !dateVal) {
-            if (fetchBtn) fetchBtn.disabled = true
-            if (hintP) {
-              hintP.textContent = "需有對應測站及調查日期才能查詢海溫；也可手動填寫水溫。"
-              hintP.style.color = "#c05621"
-            }
-            return
-          }
-
-          const initialTemperature = tempInput.value
-          if (hintP) {
-            hintP.textContent = "正在向氣象署檢索海溫..."
-            hintP.style.color = "var(--primary,#00705a)"
-          }
-          if (fetchBtn) fetchBtn.disabled = true
-
-          try {
-            const query = new URLSearchParams({
-              station_id: stationId,
-              date: dateVal,
-              time: timeVal,
-            })
-            const data = await apiFetch(`/admin/cwa-marine/sea-temp?${query.toString()}`)
-            if (currentSeq !== fetchSeq || !overlay.isConnected) return
-
-            if (data && typeof data.sea_temp_c === "number") {
-              // Preserve a manual value, including edits made while the request was pending.
-              if (initialTemperature !== "" || tempInput.value !== initialTemperature) {
-                hintP.textContent = `氣象署海溫 ${data.sea_temp_c}°C；已保留手動填寫的水溫。`
-                return
-              }
-              overlay.querySelector("#rd-temperature-source").value="automatic"
-              autoFilledTemperature = data.sea_temp_c.toFixed(1)
-              tempInput.value = autoFilledTemperature
-              if (hintP) {
-                const obsTime = data.observed_at ? data.observed_at.slice(0, 16).replace("T", " ") : ""
-                hintP.textContent = `✓ 已自動帶入氣象署海溫 ${data.sea_temp_c}°C${obsTime ? `（觀測時間：${obsTime}）` : ""}`
-                hintP.style.color = "#2f855a"
-              }
-            } else {
-              if (hintP) {
-                hintP.textContent = "氣象署目前無該日海溫記錄（可手動輸入）"
-                hintP.style.color = "#718096"
-              }
-            }
-          } catch (err) {
-            if (currentSeq !== fetchSeq || !overlay.isConnected) return
-            if (hintP) {
-              hintP.textContent = `查詢海溫提示: ${err.message || "未取得海溫紀錄，可手動填寫"}`
-              hintP.style.color = "#718096"
-            }
-          } finally {
-            if (fetchBtn && currentSeq === fetchSeq) fetchBtn.disabled = false
-          }
+        const stationDisplay=overlay.querySelector('#rd-create-station-display'),tempInput=overlay.querySelector('#rd-create-air-temp'),hint=overlay.querySelector('#rd-cwa-temp-hint'),fetchBtn=overlay.querySelector('#rd-fetch-temp-btn')
+        let seq=0,automatic=null
+        async function fetchAir(){
+          const request=++seq
+          if(automatic!==null&&tempInput.value===automatic)tempInput.value=''
+          automatic=null
+          if(!siteSel.value||!dateInput.value)return
+          hint.textContent='正在查詢氣象署氣溫…';fetchBtn.disabled=true
+          try{
+            const data=await apiFetch(`/admin/reef-check-data/air-temperature?${new URLSearchParams({site_id:siteSel.value,date:dateInput.value,time:timeInput.value||'na'})}`)
+            if(request!==seq||!overlay.isConnected)return
+            stationDisplay.value=data.station_name?`${data.station_name} (${data.station_id})`:'未配對氣溫測站'
+            hint.textContent=data.message||'氣溫查詢完成'
+            if(data.air_temperature_c!=null&&tempInput.value===''){automatic=String(data.air_temperature_c);tempInput.value=automatic}
+          }catch(error){if(request===seq)hint.textContent=`氣溫查詢失敗：${error.message}；可手動填寫。`}
+          finally{if(request===seq)fetchBtn.disabled=false}
         }
+        tempInput.oninput=()=>{automatic=null}
+        siteSel.addEventListener('change',()=>{void fetchAir()})
+        dateInput.addEventListener('change',()=>{void fetchAir()})
+        timeInput.addEventListener('change',()=>{void fetchAir()})
+        fetchBtn.onclick=()=>{void fetchAir()}
 
-        tempInput.addEventListener("input",()=>{overlay.querySelector("#rd-temperature-source").value="manual"})
-        const override=overlay.querySelector("#rd-station-override-select")
-        overlay.querySelector("#rd-station-override").onclick=()=>{
-          override.innerHTML=`<option value="">請選擇</option>${stations.filter(st=>st.is_active!==false).map(st=>`<option value="${esc(st.id)}">${esc(st.name_zh)} (${esc(st.id)})</option>`).join("")}`
-          override.hidden=false
-        }
-        override.onchange=()=>{
-          const st=stations.find(x=>x.id===override.value);if(!st)return
-          fetchSeq++;if(tempInput.value===autoFilledTemperature)tempInput.value="";autoFilledTemperature=""
-          stationInput.value=st.id;stationDisplay.value=`${st.name_zh} (${st.id})`
-          stationHint.textContent="僅變更本次觀測測站，不修改樣點預設。";fetchSeaTemp()
-        }
-        // Defaults still show only the mapped station; override is explicit.
-        siteSel?.addEventListener("change", () => {
-          const siteId = Number(siteSel.value)
-          const site = sortedSites.find(s => s.id === siteId)
-          const station = stations.find(st => st.id === site?.cwa_station_id)
-          stationInput.value = station?.id || ""
-          if (station) {
-            stationDisplay.value = `${station.name_zh} (${station.id})`
-            stationHint.textContent = "已自動帶入此樣點的對應測站。"
-          } else if (!site) {
-            stationDisplay.value = "請先選擇樣點"
-            stationHint.textContent = "依選擇的樣點自動帶入對應測站。"
-          } else {
-            stationDisplay.value = site.cwa_station_id ? "對應測站目前不可用" : "未設定對應測站"
-            stationHint.textContent = !site.cwa_station_id
-              ? "此樣點尚未設定對應測站，水溫請手動填寫；可至樣點管理設定對應測站。"
-              : s.cwaStationsError || "此樣點的對應測站目前不可用，水溫請手動填寫；請確認測站設定或同步測站資料。"
-          }
-          fetchSeaTemp()
-        })
-
-        // Date and time changes query the same site-linked station.
-        dateInput?.addEventListener("change", () => fetchSeaTemp())
-        timeInput?.addEventListener("change", () => fetchSeaTemp())
-        fetchBtn?.addEventListener("click", () => fetchSeaTemp())
       },
       onSubmit: async (f, close) => {
         const siteID = Number(f.get("site_id"))
@@ -1032,7 +875,8 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
           methods: selectedMethods,
  fish_size_mode:String(f.get("fish_size_mode")),
           cwa_station_id: cwaStationID,
-          sea_temp_source:String(f.get("sea_temp_source")||"manual"),
+          sea_temp_source:"manual",
+          entry_metadata:{air_temperature_c:f.get("air_temperature_c")===""?null:Number(f.get("air_temperature_c")),latitude:f.get("latitude")===""?null:Number(f.get("latitude")),longitude:f.get("longitude")===""?null:Number(f.get("longitude"))},
         }
         if (waterTempC !== null) {
           body.water_temp_c = waterTempC
@@ -1210,8 +1054,6 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
       s.sites = []
       s.users = []
       s.divers = []
-      s.cwaStations = []
-      s.cwaStationsError = ""
       s.detail = null
       s.loaded = false
       s.editing = false

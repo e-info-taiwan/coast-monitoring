@@ -3674,3 +3674,19 @@ body.no-scroll {
 .merge-diff-result output { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; font-family: monospace; font-size: 14px; }
 .merge-diff-file.is-resolved [data-resolution-state] { color: #116329; background: #dafbe1; border-radius: 12px; padding: 2px 8px; }
 .merge-diff-empty { padding: 12px 16px; }
+
+#resource-panel[hidden]{display:none!important}.review-page{width:100%;min-width:0}.review-page-header{margin-bottom:1.5rem}.review-page .submission-edit-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem}.handboard-photos{display:flex;flex-wrap:wrap;gap:1rem}.handboard-photos figure{margin:0}.handboard-photos img{max-width:280px;max-height:220px;object-fit:contain}.review-page .submission-candidate-table{max-height:32rem;overflow:auto}
+
+.review-page{padding:24px;box-sizing:border-box}.review-page h3{margin:20px 0 10px}.review-page p{line-height:1.7}.review-page .submission-edit-fields{margin:20px 0}.review-page .field{display:flex;flex-direction:column;gap:8px;min-width:0}.review-page input,.review-page select,.review-page textarea{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5cf;border-radius:8px;font:inherit;background:#fff;color:inherit}.review-page input[type=radio],.review-page input[type=checkbox]{width:auto}.review-page details{margin:12px 0}.review-page dl{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;margin:20px 0}.review-page dd{margin:0}.review-page-header .ghost-button{margin-bottom:16px}@media(max-width:600px){.review-page{padding:16px}.review-page .submission-edit-fields{grid-template-columns:minmax(0,1fr)}.review-page dl{grid-template-columns:1fr}}
+
+.review-page form>button+button{margin-inline-start:8px}.review-page form>button{margin-bottom:8px}
+
+.pc-list-filter { display: flex; align-items: center; gap: 8px; }
+.pc-list-filter select { padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); color: var(--fg); font: inherit; }
+
+.pc-form [hidden],.pc-entry-code[hidden]{display:none!important}
+.pc-form fieldset.pc-form-section{min-width:0;border-right:0;border-left:0;border-bottom:0;margin-inline:0}
+.pc-form fieldset.pc-form-section>legend{font-weight:700;font-size:16px;padding-right:12px}
+.pc-form select[multiple]{min-height:130px}
+
+.review-page .pc-sticky-actions{bottom:0;margin-inline:0;margin-bottom:0;padding-right:80px}

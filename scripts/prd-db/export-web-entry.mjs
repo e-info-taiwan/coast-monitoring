@@ -15,7 +15,7 @@ try{
  w.fixture=fixture
  const result=w.fixtureRun(`
   applyEntryBoard(fixture.config.entry_board);
-  C.sites=[['Fixture',fixture.site.name_zh,fixture.site.name_en,fixture.site.id]];
+  C.sites=[['Fixture',fixture.site.name_zh,fixture.site.name_en,fixture.site.id,{site_code:fixture.site.site_code}]];
   state=migrateRecord({...fresh(),...fixture.draft_state});
   state.activityCode=fixture.activity.code;
   state.activity={name:'Fixture',site_ids:[fixture.site.id],start_date:'2026-11-01',end_date:'2026-11-30'};

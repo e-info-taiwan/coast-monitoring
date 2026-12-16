@@ -11,7 +11,7 @@ function setup(){
  w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.auditRun=s=>eval(s);')
  w.fixture=JSON.parse(fs.readFileSync(new URL('../../internal/repository/testdata/volunteer_board_draft.json',import.meta.url),'utf8'))
  const run=s=>w.auditRun(s)
- run(`state=migrateRecord({...fresh(),...fixture});C.sites=[['Fixture','測試樣點','Fixture',1]];state.meta={...fresh().meta,site:'Fixture',date:'2026-11-16',time:'09:30',depth:'5'};state.recorders={line:'記錄者',fish:'記錄者',invert:'記錄者'};state.activity={name:'測試活動',demo:true};state.activityCode='RC-FIXTURE';step=0;render()`)
+ run(`state=migrateRecord({...fresh(),...fixture});C.sites=[['Fixture','測試樣點','Fixture',1,{site_code:'TEST'}]];state.meta={...fresh().meta,site:'Fixture',date:'2026-11-16',time:'09:30',depth:'5'};state.recorders={line:'記錄者',fish:'記錄者',invert:'記錄者'};state.activity={name:'測試活動',demo:true};state.activityCode='RC-FIXTURE';step=0;render()`)
  return {w,run,doc:w.document}
 }
 
@@ -28,7 +28,9 @@ test('selection has one title and actual choices, without numbered decoration or
 test('metadata retains required controls, clear 24-hour input, optional ranges and accessible record identifier',()=>{
  const f=setup();try{
   f.run('step=1;render()')
-  for(const selector of ['[data-meta="site"]','[data-meta="date"]','[data-time-part="hour"]','[data-time-part="minute"]','[data-recorder="line"]','[data-recorder="fish"]','[data-recorder="invert"]'])assert.equal(f.doc.querySelector(selector).required,true,selector)
+  for(const selector of ['[data-meta="site"]','[data-meta="date"]','[data-recorder="line"]','[data-recorder="fish"]','[data-recorder="invert"]'])assert.equal(f.doc.querySelector(selector).required,true,selector)
+  assert.equal(f.doc.querySelector('[data-time-part="hour"]').required,false)
+  assert.equal(f.doc.querySelector('[data-time-part="minute"]').required,false)
   assert.equal(f.doc.querySelector('[data-time-part="hour"]').placeholder,'時')
   assert.equal(f.doc.querySelector('[data-time-part="minute"]').placeholder,'分')
   assert.equal(f.doc.querySelectorAll('[data-meta="visibilityMin"],[data-meta="visibilityMax"]').length,2)
@@ -65,7 +67,7 @@ test('all line phases and review modes render without mutating values, mud or he
   }
   for(const mode of ['raw','canonical']){
    const before=snapshot();f.run(`reviewMode='${mode}';render()`);assert.equal(snapshot(),before)
-   assert.equal(f.doc.querySelectorAll('[data-action="review-mode"]').length,2)
+   assert.equal(f.doc.querySelectorAll('[data-action="review-mode"]').length,0)
   }
   f.run(`state.linePhase='bleaching';render()`)
   assert.ok(f.doc.querySelector('.raw-board-scroll + .bleaching-summary'))

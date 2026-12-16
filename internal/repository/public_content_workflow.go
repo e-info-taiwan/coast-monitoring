@@ -26,7 +26,7 @@ func (r ReefDataRepository) ListContent(ctx context.Context, kind string, public
 			}
 		}
 		if c.Kind == "activity" {
-			if err = r.db.QueryRow(ctx, `SELECT (SELECT id FROM reef_check_activity WHERE activity_content_id=$1)`, c.ID).Scan(&c.EntryConfigID); err != nil {
+			if err = r.db.QueryRow(ctx, `SELECT (SELECT id FROM reef_check_activity WHERE activity_content_id=$1),COALESCE((SELECT code_value FROM reef_check_activity WHERE activity_content_id=$1 AND is_active),'')`, c.ID).Scan(&c.EntryConfigID, &c.EntryCode); err != nil {
 				return nil, err
 			}
 		}
@@ -74,6 +74,18 @@ func (r ReefDataRepository) SaveContent(ctx context.Context, id int, in service.
 		}
 		if err := in.Validate(); err != nil {
 			return err
+		}
+		if in.Kind == "activity" && in.Data.ReefLocationID != nil {
+			if err := db.QueryRow(ctx, `SELECT name FROM reef_location WHERE id=$1`, *in.Data.ReefLocationID).Scan(&in.Data.Location); err != nil {
+				return translateError(err)
+			}
+			var matches int
+			if err := db.QueryRow(ctx, `SELECT count(*) FROM site WHERE id=ANY($1::int[]) AND reef_location_id=$2`, in.Data.SiteIDs, *in.Data.ReefLocationID).Scan(&matches); err != nil {
+				return err
+			}
+			if matches != len(in.Data.SiteIDs) {
+				return fmt.Errorf("%w: 調查樣點必須屬於所選地點", service.ErrValidation)
+			}
 		}
 		if in.Kind == "activity" {
 			if err := repo.validateSiteIDs(ctx, in.Data.SiteIDs); err != nil {
@@ -126,7 +138,7 @@ func (r ReefDataRepository) syncEntryConfig(ctx context.Context, c *service.Publ
 	var id int
 	var before []byte
 	var wasActive bool
-	err := r.db.QueryRow(ctx, `SELECT id,is_active,(to_jsonb(a)-'code_hash')||jsonb_build_object('site_ids',ARRAY(SELECT site_id FROM reef_check_activity_site WHERE activity_id=a.id ORDER BY site_id)) FROM reef_check_activity a WHERE activity_content_id=$1 FOR UPDATE`, c.ID).Scan(&id, &wasActive, &before)
+	err := r.db.QueryRow(ctx, `SELECT id,is_active,(to_jsonb(a)-'code_hash'-'code_value')||jsonb_build_object('site_ids',ARRAY(SELECT site_id FROM reef_check_activity_site WHERE activity_id=a.id ORDER BY site_id)) FROM reef_check_activity a WHERE activity_content_id=$1 FOR UPDATE`, c.ID).Scan(&id, &wasActive, &before)
 	if err != nil && err != pgx.ErrNoRows {
 		return err
 	}
@@ -142,7 +154,7 @@ func (r ReefDataRepository) syncEntryConfig(ctx context.Context, c *service.Publ
 		if e != nil {
 			return e
 		}
-		err = r.db.QueryRow(ctx, `INSERT INTO reef_check_activity(activity_content_id,name,code_hash,start_date,end_date,is_active,expires_at,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid) RETURNING id`, c.ID, d.Title, activityHash(code), start.In(taipei).Format("2006-01-02"), end.In(taipei).Format("2006-01-02"), d.EntryEnabled, d.ExpiresAt, actor).Scan(&id)
+		err = r.db.QueryRow(ctx, `INSERT INTO reef_check_activity(activity_content_id,name,code_hash,start_date,end_date,is_active,expires_at,created_by,code_value) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid,$9) RETURNING id`, c.ID, d.Title, activityHash(code), start.In(taipei).Format("2006-01-02"), end.In(taipei).Format("2006-01-02"), d.EntryEnabled, d.ExpiresAt, actor, code).Scan(&id)
 		if err != nil {
 			return translateError(err)
 		}
@@ -159,12 +171,17 @@ func (r ReefDataRepository) syncEntryConfig(ctx context.Context, c *service.Publ
 			replacementHash = &hash
 			c.EntryCode = code
 		}
-		_, err = r.db.Exec(ctx, `UPDATE reef_check_activity SET name=$2,start_date=$3,end_date=$4,is_active=$5,expires_at=$6,code_hash=COALESCE($7,code_hash),updated_at=clock_timestamp() WHERE id=$1`, id, d.Title, start.In(taipei).Format("2006-01-02"), end.In(taipei).Format("2006-01-02"), d.EntryEnabled, d.ExpiresAt, replacementHash)
+		_, err = r.db.Exec(ctx, `UPDATE reef_check_activity SET name=$2,start_date=$3,end_date=$4,is_active=$5,expires_at=$6,code_hash=COALESCE($7,code_hash),code_value=COALESCE(NULLIF($8,''),code_value),updated_at=clock_timestamp() WHERE id=$1`, id, d.Title, start.In(taipei).Format("2006-01-02"), end.In(taipei).Format("2006-01-02"), d.EntryEnabled, d.ExpiresAt, replacementHash, c.EntryCode)
 		if err != nil {
 			return err
 		}
 	}
 	c.EntryConfigID = &id
+	if d.EntryEnabled {
+		if err = r.db.QueryRow(ctx, `SELECT COALESCE(code_value,'') FROM reef_check_activity WHERE id=$1`, id).Scan(&c.EntryCode); err != nil {
+			return err
+		}
+	}
 	if _, err = r.db.Exec(ctx, `DELETE FROM reef_check_activity_site WHERE activity_id=$1`, id); err != nil {
 		return err
 	}
@@ -173,7 +190,7 @@ func (r ReefDataRepository) syncEntryConfig(ctx context.Context, c *service.Publ
 			return err
 		}
 	}
-	_, err = r.db.Exec(ctx, `INSERT INTO reef_check_activity_audit(activity_id,actor_id,action,before_data,after_data) SELECT id,$2::uuid,$3,$4::jsonb,(to_jsonb(a)-'code_hash')||jsonb_build_object('site_ids',$5::int[]) FROM reef_check_activity a WHERE id=$1`, id, actor, action, before, d.SiteIDs)
+	_, err = r.db.Exec(ctx, `INSERT INTO reef_check_activity_audit(activity_id,actor_id,action,before_data,after_data) SELECT id,$2::uuid,$3,$4::jsonb,(to_jsonb(a)-'code_hash'-'code_value')||jsonb_build_object('site_ids',$5::int[]) FROM reef_check_activity a WHERE id=$1`, id, actor, action, before, d.SiteIDs)
 	return err
 }
 

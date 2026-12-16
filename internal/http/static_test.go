@@ -19,7 +19,10 @@ func TestReefActivitiesPageAndAssets(t *testing.T) {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 			}
 			if strings.HasSuffix(path, ".html") {
-				for _, marker := range []string{`http-equiv="refresh"`, `href="/admin/#public_content:activity"`, `href="./styles.css"`} {
+				if strings.Contains(rec.Body.String(), `http-equiv="refresh"`) {
+					t.Fatal("unguarded redirect bypasses phone restriction")
+				}
+				for _, marker := range []string{`src="/admin/device-access.js"`, `if (!window.adminDeviceBlocked) window.location.replace`, `href="/admin/#public_content:activity"`, `href="./styles.css"`} {
 					if !strings.Contains(rec.Body.String(), marker) {
 						t.Fatalf("activity page missing %s", marker)
 					}

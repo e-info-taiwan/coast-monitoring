@@ -19,7 +19,7 @@ func (in ReefEntryEnvironmentInput) Validate() error {
 	if _, err := time.Parse("2006-01-02", in.SurveyDate); err != nil {
 		return fmt.Errorf("%w: 調查日期無效", ErrValidation)
 	}
-	if _, err := time.Parse("15:04", in.EventTime); err != nil || len(in.EventTime) != 5 {
+	if _, err := NormalizeReefEventTime(in.EventTime); err != nil {
 		return fmt.Errorf("%w: 開始時間請填 24 小時制 HH:MM", ErrValidation)
 	}
 	return nil
@@ -29,7 +29,7 @@ type ReefEntryEnvironment struct {
 	SiteID      int        `json:"site_id"`
 	StationID   *string    `json:"station_id"`
 	StationName *string    `json:"station_name"`
-	SeaTempC    *float64   `json:"sea_temp_c"`
+	AirTempC    *float64   `json:"air_temperature_c"`
 	ObservedAt  *time.Time `json:"observed_at"`
 	Source      string     `json:"source"`
 	Message     string     `json:"message"`

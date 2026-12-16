@@ -1,3 +1,4 @@
+import { openLocationWorkspace } from "./location-workspace.js"
 import { openSiteWorkspace } from "./site-workspace.js"
 import { createReefData } from "./reef-data.js"
 import { createPublicContent, kindMeta, PUBLIC_CONTENT_KINDS, PUBLIC_CONTENT_PREFIX } from "./public-content.js"
@@ -237,6 +238,13 @@ const resourceConfigs = {
     ],
     canCreate: true,
   },
+  reef_locations: {
+    title: "Reef Check 地點", eyebrow: "Reef Check", description: "管理上層地點、所屬樣點與地點圖表。",
+    note: "各樣點在基本資料指定地點；圖表顯示或隱藏設定套用至整個地點。",
+    listPath: "/admin/reef-locations", createPath: "/admin/reef-locations", updatePath: id => `/admin/reef-locations/${id}`,
+    tableColumns: [{key:"name",label:"地點"},{key:"site_count",label:"樣點數"}],
+    editableFields: [{key:"name",label:"地點名稱",type:"text",required:true}], canCreate: true,
+  },
   sites: {
     title: "Sites 調查樣點",
     eyebrow: "Reef Check",
@@ -249,6 +257,8 @@ const resourceConfigs = {
     tableColumns: [
       { key: "nameZh", label: "中文名稱" },
       { key: "nameEn", label: "英文名稱" },
+      { key: "siteCode", label: "siteCode" },
+      { key: "reef_location_name", label: "上層地點" },
       { key: "region", label: "分區" },
       { key: "county", label: "縣市" },
       { key: "location", label: "地區／樣區" },
@@ -256,6 +266,8 @@ const resourceConfigs = {
       { key: "statusLabel", label: "狀態" },
     ],
     editableFields: [
+      { key: "reef_location_id", label: "上層地點", type: "select", valueType: "number", options: [] },
+      { key: "site_code", label: "樣點代碼（siteCode）", type: "text", placeholder: "正式代碼，例如 HBG；建立場次前須設定" },
       { key: "name_zh", label: "中文名稱", type: "text", required: true, placeholder: "例如：軟珊瑚區" },
       { key: "name_en", label: "英文名稱", type: "text", placeholder: "例如：Soft Coral Area" },
       { key: "region", label: "分區", type: "text", placeholder: "例如：綠島、墾丁、蘭嶼、澎湖、北部、東部" },
@@ -786,6 +798,7 @@ function normalizeRecord(resourceKey, record) {
     createDate: record.createdAt || record.createDate,
     updateDate: record.updatedAt || record.updateDate,
     nameZh: record.name_zh ?? record.nameZh ?? record.chineseName,
+    siteCode: record.site_code ?? "",
     nameEn: record.name_en ?? record.nameEn ?? record.englishName,
     reefCheckCode: record.reef_check_code ?? record.reefCheckCode ?? "",
     numericCode: record.numeric_code ?? record.numericCode,
@@ -896,6 +909,7 @@ function renderSidebar() {
       items: [
         ...(isAdmin() ? [{ key: REEF_DATA_KEY, title: "Reef Check 調查管理", count: reefData.count }] : []),
         { key: "divers", title: "潛水員名冊 (Divers)", count: state.records.divers?.length ?? 0 },
+        { key: "reef_locations", title: "地點與圖表", count: state.records.reef_locations?.length ?? 0 },
         { key: "sites", title: "調查樣點 (Sites)", count: state.records.sites?.length ?? 0 },
       ],
     },
@@ -1069,7 +1083,7 @@ function renderEditor(resourceKey) {
     if (field.type === "textarea") {
       control = `<textarea id="${field.key}" name="${field.key}" placeholder="${escapeHtml(field.placeholder || "")}" ${field.required ? "required" : ""}>${escapeHtml(currentValue)}</textarea>`
     } else if (field.type === "select") {
-      control = `<select id="${field.key}" name="${field.key}" ${field.required ? "required" : ""}>${field.options.map((option) => `<option value="${escapeHtml(option.value)}" ${String(currentValue) === String(option.value) ? "selected" : ""}>${escapeHtml(option.label)}</option>`).join("")}</select>`
+      control = `<select id="${field.key}" name="${field.key}" ${field.required ? "required" : ""}>${(field.key === "reef_location_id" ? [{value:0,label:"尚未設定地點"}, ...(state.records.reef_locations || []).map(l=>({value:l.id,label:l.name}))] : field.options).map((option) => `<option value="${escapeHtml(option.value)}" ${String(currentValue) === String(option.value) ? "selected" : ""}>${escapeHtml(option.label)}</option>`).join("")}</select>`
     } else {
       const type = field.type === "number" ? "number" : field.type === "email" ? "email" : field.type === "password" ? "password" : field.type === "date" ? "date" : "text"
       const step = field.valueType === "float" ? ' step="any"' : ""
@@ -1207,6 +1221,7 @@ async function handleEditorSubmit(event, resourceKey) {
   }
   try {
     const payload = payloadFromEditorForm(event.target, config, isCreate)
+    if (resourceKey === "reef_locations" && !isCreate) payload.version = state.draft.version
     const saved = await apiFetch(path, { method: isCreate ? "POST" : "PATCH", body: payload })
     state.draft = normalizeRecord(resourceKey, saved)
     await Promise.all([loadResource(resourceKey), isAdmin() ? loadResource("audit_logs") : Promise.resolve()])
@@ -1656,6 +1671,10 @@ function bindResourceEvents(resourceKey) {
       }
       if (action === "open" || action === "edit") {
         event.stopPropagation()
+        if(resourceKey==="reef_locations") {
+          openLocationWorkspace({locationID:record.id,apiFetch,drawer:{open:openCustomDrawer},onSaved:()=>loadResource("reef_locations")}).catch(error=>showAlert({tone:"danger",title:"地點載入失敗",message:error.message}))
+          return
+        }
         if(resourceKey==="sites") {
           openSiteWorkspace({siteID:record.id,apiFetch,drawer:{open:openCustomDrawer},notify:showAlert,onSaved:()=>loadResource("sites")}).catch(error=>showAlert({tone:"danger",title:"樣點載入失敗",message:error.message}))
           return
@@ -1738,12 +1757,31 @@ function openDrawer() {
   document.body.classList.add("no-scroll")
 }
 
-function openCustomDrawer({ eyebrow = "", title = "", subtitle = "", html = "", bind, guard = null } = {}) {
+function openCustomDrawer({ eyebrow = "", title = "", subtitle = "", html = "", bind, guard = null, fullPage = false, backLabel = "返回調查列表" } = {}) {
   state.drawerMode = "custom"
   state.drawerGuard = guard
   drawerEyebrow.textContent = eyebrow
   drawerTitle.textContent = title
   drawerSubtitle.textContent = subtitle
+  document.querySelector("#review-page")?.remove()
+  resourcePanel.hidden = fullPage
+  if (fullPage) {
+    drawer.classList.remove("is-open")
+    drawer.setAttribute("aria-hidden", "true")
+    drawerScrim.classList.remove("is-open")
+    document.body.classList.remove("no-scroll")
+    const page = document.createElement("section")
+    page.id = "review-page"
+    page.className = "resource-panel review-page"
+    page.innerHTML = `<header class="review-page-header"><button type="button" class="ghost-button" data-review-back>← ${escapeHtml(backLabel)}</button><p class="eyebrow">${escapeHtml(eyebrow)}</p><h2 tabindex="-1">${escapeHtml(title)}</h2><p class="meta-line">${escapeHtml(subtitle)}</p></header><div data-review-page-body>${html}</div>`
+    resourcePanel.after(page)
+    page.querySelector('[data-review-back]').onclick = () => closeDrawer()
+    bind?.(page.querySelector('[data-review-page-body]'))
+    page.querySelector('h2').focus({preventScroll:true})
+    const workspace=page.closest('.workspace');if(workspace)workspace.scrollTop=0
+    window.scrollTo?.(0, 0)
+    return
+  }
   drawerBody.innerHTML = html
   bind?.(drawerBody)
   drawerBody.scrollTop = 0
@@ -1758,6 +1796,8 @@ function closeDrawer({ rerender = true, force = false } = {}) {
     return false
   }
   const wasCustom = state.drawerMode === "custom"
+  document.querySelector("#review-page")?.remove()
+  resourcePanel.hidden = false
   state.drawerGuard = null
   state.drawerMode = null
   drawer.classList.remove("is-open")
