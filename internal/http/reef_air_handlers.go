@@ -7,6 +7,26 @@ import (
 	"strconv"
 )
 
+func (h *AdminHandlers) ReefAirStations(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireReefDataAdmin(w, r, h != nil && h.ReefData != nil); !ok {
+		return
+	}
+	store, ok := h.ReefData.(interface {
+		AirStations(context.Context) ([]service.AirStation, error)
+	})
+	if !ok {
+		writeError(w, 503, "氣溫測站未啟用")
+		return
+	}
+	rows, err := store.AirStations(r.Context())
+	if err != nil {
+		writeServiceError(w, err, "氣溫測站載入失敗")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, rows)
+}
+
 func (h *AdminHandlers) ReefAirEnvironment(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireReefDataAdmin(w, r, h != nil && h.ReefData != nil); !ok {
 		return

@@ -11,7 +11,8 @@ w.structuredClone=structuredClone;w.scrollTo=()=>{}
 w.fetch=()=>{throw Error('Web entry fixture must not access the network')}
 try{
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.fixtureRun=source=>eval(source);')
+ w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
+ w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.fixtureRun=source=>eval(source);')
  w.fixture=fixture
  const result=w.fixtureRun(`
   applyEntryBoard(fixture.config.entry_board);

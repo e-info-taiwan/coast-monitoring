@@ -1,3 +1,4 @@
+import {airMetadata, airSourceText} from "../../public/reef-check/air-temperature.mjs"
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -6,8 +7,8 @@ import { substrateDisplay } from '../substrate-display.mjs'
 
 const source = await readFile(new URL('../reef-data.js', import.meta.url), 'utf8')
 async function board() {
-  const context = vm.createContext({ substrateDisplay, window: {addEventListener() {}} })
-  const testSource = source.replace(/^import .*substrate-display\.mjs.*$/m, '')
+  const context = vm.createContext({ substrateDisplay, airMetadata, airSourceText, window: {addEventListener() {}} })
+  const testSource = source.replace(/^import .*$/gm, '')
     .replace('export function createReefData', 'function createReefData')
     .replace('return {\n    load,', 'return {\n    board(points, editing, mode = "raw", pointMarks = false) { s.editing = editing; s.boardMode = mode; return substrateBoard(points, "surface", pointMarks) },\n    load,')
   vm.runInContext(testSource, context)

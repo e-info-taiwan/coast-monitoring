@@ -26,11 +26,13 @@ func (in ReefEntryEnvironmentInput) Validate() error {
 }
 
 type ReefEntryEnvironment struct {
-	SiteID      int        `json:"site_id"`
-	StationID   *string    `json:"station_id"`
-	StationName *string    `json:"station_name"`
-	AirTempC    *float64   `json:"air_temperature_c"`
-	ObservedAt  *time.Time `json:"observed_at"`
-	Source      string     `json:"source"`
-	Message     string     `json:"message"`
+	SiteID      int                      `json:"site_id"`
+	StationID   *string                  `json:"station_id"`
+	StationName *string                  `json:"station_name"`
+	AirTempC    *float64                 `json:"air_temperature_c"`
+	ObservedAt  *time.Time               `json:"observed_at"`
+	FetchedAt   *time.Time               `json:"fetched_at"`
+	Reference   *AirTemperatureReference `json:"reference"`
+	Source      string                   `json:"source"`
+	Message     string                   `json:"message"`
 }

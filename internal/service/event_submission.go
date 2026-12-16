@@ -59,6 +59,12 @@ func flattenMerge(v any, path string, out map[string]any) error {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, w := range x {
+			// A source snapshot is atomic; never merge a station from one source
+			// with the timestamp or temperature of another.
+			if path == "/entry_metadata" && k == "air_temperature_reference" {
+				out[path+"/"+k] = w
+				continue
+			}
 			// Source-local identifiers are not observations. Activity codes are secrets.
 			if k == "event_db_id" || k == "activity_code" || k == "transect_key" || k == "event_key" || k == "event_id" || k == "taxon_local_row_id" || k == "status" || k == "validation_issues" {
 				continue

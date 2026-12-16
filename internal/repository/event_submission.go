@@ -29,6 +29,9 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		if e = validatePhotoScope(ctx, db, sub, a); e != nil {
 			return e
 		}
+		if e = resolveAirSource(ctx, db, &sub.EntryMetadata, sub.Event.SiteID, sub.Event.SurveyDate, sub.Event.EventTime); e != nil {
+			return e
+		}
 		var survey, id int
 		var name, english, eventID, siteCode string
 		var siteLatitude, siteLongitude *float64

@@ -8,7 +8,8 @@ function setup(){
  const dom=new JSDOM(fs.readFileSync(new URL('index.html',base),'utf8'),{url:'file:///fixture/index.html',runScripts:'outside-only'})
  const w=dom.window;w.structuredClone=structuredClone;w.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{}
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.auditRun=s=>eval(s);')
+ w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
+ w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.auditRun=s=>eval(s);')
  w.fixture=JSON.parse(fs.readFileSync(new URL('../../internal/repository/testdata/volunteer_board_draft.json',import.meta.url),'utf8'))
  const run=s=>w.auditRun(s)
  run(`state=migrateRecord({...fresh(),...fixture});C.sites=[['Fixture','測試樣點','Fixture',1,{site_code:'TEST'}]];state.meta={...fresh().meta,site:'Fixture',date:'2026-11-16',time:'09:30',depth:'5'};state.recorders={line:'記錄者',fish:'記錄者',invert:'記錄者'};state.activity={name:'測試活動',demo:true};state.activityCode='RC-FIXTURE';step=0;render()`)

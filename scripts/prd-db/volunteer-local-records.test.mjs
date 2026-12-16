@@ -11,7 +11,8 @@ function setup(debug=false){
  w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
  w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open')}
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__localRun=source=>eval(source);')
+ w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
+ w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__localRun=source=>eval(source);')
  const run=source=>w.__localRun(source)
  run(`C.sites=[['小琉球','美人洞','MeiRenDong',1]];records=[Object.assign(fresh({site:'MeiRenDong',date:'2026-11-06',time:'15:40',depth:'5'}),{id:'draft-a',methods:['line'],line:{'0':'1'},step:1}),Object.assign(fresh({site:'MeiRenDong',date:'2026-11-05',time:'09:30',depth:'10'}),{id:'saved-b',methods:['line'],status:'saved',uploaded:true,dbSave:{receipt_id:'RC-FIXTURE'}})];localStorage.setItem(KEY,JSON.stringify(records));state=structuredClone(records[0]);step=0;render();openDrafts();`)
  const click=(action,id)=>{const selector=`[data-action="${action}"]${id?`[data-id="${id}"]`:''}`;const el=w.document.querySelector(selector);assert.ok(el,selector);el.click()}

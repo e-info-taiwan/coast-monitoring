@@ -212,6 +212,12 @@ func TestReefCheckHomeRoutes(t *testing.T) {
 			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "珊瑚礁體檢｜志工記錄站") {
 				t.Fatalf("expected Reef Check form at %s, got status %d", path, rec.Code)
 			}
+			guard := "/admin/device-access.js"
+			guardRec := httptest.NewRecorder()
+			router.ServeHTTP(guardRec, httptest.NewRequest(http.MethodGet, guard, nil))
+			if !strings.Contains(rec.Body.String(), `src="`+guard+`"`) || guardRec.Code != http.StatusOK || guardRec.Body.Len() == 0 {
+				t.Fatal("volunteer entry must serve the shared device guard without authentication")
+			}
 			for _, asset := range []string{"styles.css", "theme.css", "catalog.js", "app.js"} {
 				assetPath := "/public/reef-check/" + asset
 				if !strings.Contains(rec.Body.String(), `"`+assetPath+`"`) {

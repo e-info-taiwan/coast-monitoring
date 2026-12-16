@@ -245,6 +245,9 @@ func cleanSlug(s string) string {
 }
 
 func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefDataCreateInput) (service.ReefDataDetail, error) {
+	if err := resolveAirSource(ctx, r.db, &input.EntryMetadata, input.SiteID, input.SurveyDate, input.EventTime); err != nil {
+		return service.ReefDataDetail{}, err
+	}
 	if input.ActivityID != nil {
 		var allowed bool
 		err := r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM reef_check_activity a JOIN reef_check_activity_site s ON s.activity_id=a.id WHERE a.activity_content_id=$1 AND a.is_active AND s.site_id=$2 AND $3::date BETWEEN a.start_date AND a.end_date)`, *input.ActivityID, input.SiteID, input.SurveyDate).Scan(&allowed)
@@ -316,7 +319,7 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 	}
 
 	m := input.EntryMetadata
-	if _, err = r.db.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,weather,air_temperature_c,latitude,longitude) VALUES($1,NULLIF($2,''),$3,$4,$5)`, eventID, m.Weather, m.AirTemperature, m.Latitude, m.Longitude); err != nil {
+	if err = saveEntryMetadata(ctx, r.db, eventID, nil, m); err != nil {
 		return service.ReefDataDetail{}, err
 	}
 
@@ -456,7 +459,7 @@ func (r ReefDataRepository) DeleteEvent(ctx context.Context, id int) (service.Re
 func (r ReefDataRepository) Sites(ctx context.Context) ([]service.ReefDataSite, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT s.id, s.name_zh, COALESCE(s.name_en, ''), COALESCE(s.region, ''), COALESCE(s.county, ''),
-		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),'')
+		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),''), s.cwa_air_station_id, (SELECT name_zh FROM cwa_air_station WHERE id=s.cwa_air_station_id), s.cwa_air_station_source,s.cwa_air_station_updated_at,s.cwa_air_station_updated_by::text
 		FROM site s
 		LEFT JOIN cwa_marine_station cwa ON cwa.id = s.cwa_station_id
 		WHERE s.is_active ORDER BY s.name_zh
@@ -469,7 +472,7 @@ func (r ReefDataRepository) Sites(ctx context.Context) ([]service.ReefDataSite, 
 	for rows.Next() {
 		var s service.ReefDataSite
 		var stID, stName sql.NullString
-		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName); err != nil {
+		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName, &s.CWAAirStationID, &s.CWAAirStationName, &s.CWAAirStationSource, &s.CWAAirStationUpdatedAt, &s.CWAAirStationUpdatedBy); err != nil {
 			return nil, err
 		}
 		if stID.Valid {
@@ -713,7 +716,7 @@ func (r ReefDataRepository) DeleteDiver(ctx context.Context, id int) (service.Re
 func (r ReefDataRepository) ListSites(ctx context.Context) ([]service.ReefDataSite, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT s.id, s.name_zh, COALESCE(s.name_en, ''), COALESCE(s.region, ''), COALESCE(s.county, ''),
-		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),'')
+		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),''), s.cwa_air_station_id, (SELECT name_zh FROM cwa_air_station WHERE id=s.cwa_air_station_id), s.cwa_air_station_source,s.cwa_air_station_updated_at,s.cwa_air_station_updated_by::text
 		FROM site s
 		LEFT JOIN cwa_marine_station cwa ON cwa.id = s.cwa_station_id
 		ORDER BY s.id DESC
@@ -726,7 +729,7 @@ func (r ReefDataRepository) ListSites(ctx context.Context) ([]service.ReefDataSi
 	for rows.Next() {
 		var s service.ReefDataSite
 		var stID, stName sql.NullString
-		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName); err != nil {
+		if err := rows.Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName, &s.CWAAirStationID, &s.CWAAirStationName, &s.CWAAirStationSource, &s.CWAAirStationUpdatedAt, &s.CWAAirStationUpdatedBy); err != nil {
 			return nil, err
 		}
 		if stID.Valid {
@@ -745,11 +748,11 @@ func (r ReefDataRepository) GetSite(ctx context.Context, id int) (service.ReefDa
 	var stID, stName sql.NullString
 	err := r.db.QueryRow(ctx, `
 		SELECT s.id, s.name_zh, COALESCE(s.name_en, ''), COALESCE(s.region, ''), COALESCE(s.county, ''),
-		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),'')
+		       COALESCE(s.location, ''), s.latitude, s.longitude, s.is_active, s.cwa_station_id, cwa.name_zh, s.cwa_station_source,s.cwa_station_updated_at,s.cwa_station_updated_by::text, COALESCE(s.site_code, ''), s.reef_location_id, COALESCE((SELECT name FROM reef_location WHERE id=s.reef_location_id),''), s.cwa_air_station_id, (SELECT name_zh FROM cwa_air_station WHERE id=s.cwa_air_station_id), s.cwa_air_station_source,s.cwa_air_station_updated_at,s.cwa_air_station_updated_by::text
 		FROM site s
 		LEFT JOIN cwa_marine_station cwa ON cwa.id = s.cwa_station_id
 		WHERE s.id = $1
-	`, id).Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName)
+	`, id).Scan(&s.ID, &s.NameZH, &s.NameEN, &s.Region, &s.County, &s.Location, &s.Latitude, &s.Longitude, &s.IsActive, &stID, &stName, &s.CWAStationSource, &s.CWAStationUpdatedAt, &s.CWAStationUpdatedBy, &s.SiteCode, &s.ReefLocationID, &s.ReefLocationName, &s.CWAAirStationID, &s.CWAAirStationName, &s.CWAAirStationSource, &s.CWAAirStationUpdatedAt, &s.CWAAirStationUpdatedBy)
 	if err != nil {
 		return s, translateError(err)
 	}
@@ -781,10 +784,10 @@ func (r ReefDataRepository) CreateSite(ctx context.Context, input service.ReefDa
 	}
 	var id int
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO site (region, county, location, name_zh, name_en, latitude, longitude, is_active, cwa_station_id,cwa_station_source,cwa_station_updated_at,cwa_station_updated_by,site_code,reef_location_id)
-		VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), $6, $7, $8, NULLIF($9, ''),CASE WHEN $9::text IS NULL THEN 'unknown' ELSE 'manual' END,CASE WHEN $9::text IS NOT NULL THEN now() END,NULLIF($10,'')::uuid,NULLIF($11,''),NULLIF($12,0))
+		INSERT INTO site (region, county, location, name_zh, name_en, latitude, longitude, is_active, cwa_station_id,cwa_station_source,cwa_station_updated_at,cwa_station_updated_by,site_code,reef_location_id,cwa_air_station_id,cwa_air_station_source,cwa_air_station_updated_at,cwa_air_station_updated_by)
+		VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), $6, $7, $8, NULLIF($9, ''),CASE WHEN $9::text IS NULL THEN 'unknown' ELSE 'manual' END,CASE WHEN $9::text IS NOT NULL THEN now() END,NULLIF($10,'')::uuid,NULLIF($11,''),NULLIF($12,0),NULLIF($13,''),CASE WHEN $13::text IS NULL THEN 'unknown' ELSE 'manual' END,CASE WHEN $13::text IS NOT NULL THEN clock_timestamp() END,CASE WHEN $13::text IS NOT NULL THEN NULLIF($10,'')::uuid END)
 		RETURNING id
-	`, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, strings.TrimSpace(input.NameEN), input.Latitude, input.Longitude, isActive, input.CWAStationID, input.CWAStationUpdatedBy, siteCode, input.ReefLocationID).Scan(&id)
+	`, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, strings.TrimSpace(input.NameEN), input.Latitude, input.Longitude, isActive, input.CWAStationID, input.CWAStationUpdatedBy, siteCode, input.ReefLocationID, input.CWAAirStationID).Scan(&id)
 	if err != nil {
 		return service.ReefDataSite{}, translateError(err)
 	}
@@ -843,9 +846,13 @@ func (r ReefDataRepository) UpdateSite(ctx context.Context, id int, input servic
  cwa_station_updated_at=CASE WHEN $11 THEN clock_timestamp() ELSE cwa_station_updated_at END,
  cwa_station_updated_by=CASE WHEN $11 THEN NULLIF($12,'')::uuid ELSE cwa_station_updated_by END,
  site_code=NULLIF($13,''),
- reef_location_id=CASE WHEN $14::int IS NULL THEN reef_location_id ELSE NULLIF($14,0) END
+ reef_location_id=CASE WHEN $14::int IS NULL THEN reef_location_id ELSE NULLIF($14,0) END,
+ cwa_air_station_id=CASE WHEN $15::text IS NULL THEN cwa_air_station_id ELSE NULLIF($15,'') END,
+ cwa_air_station_source=CASE WHEN $15::text IS NULL THEN cwa_air_station_source ELSE 'manual' END,
+ cwa_air_station_updated_at=CASE WHEN $15::text IS NULL THEN cwa_air_station_updated_at ELSE clock_timestamp() END,
+ cwa_air_station_updated_by=CASE WHEN $15::text IS NULL THEN cwa_air_station_updated_by ELSE NULLIF($12,'')::uuid END
 		WHERE id = $1
-	`, id, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, nameEN, latitude, longitude, isActive, cwaStationID, input.CWAStationID != nil, input.CWAStationUpdatedBy, siteCode, input.ReefLocationID)
+	`, id, strings.TrimSpace(input.Region), strings.TrimSpace(input.County), strings.TrimSpace(input.Location), nameZH, nameEN, latitude, longitude, isActive, cwaStationID, input.CWAStationID != nil, input.CWAStationUpdatedBy, siteCode, input.ReefLocationID, input.CWAAirStationID)
 	if err != nil {
 		return service.ReefDataSite{}, translateError(err)
 	}
@@ -1465,7 +1472,10 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 		}
 	}
 	m := sub.EntryMetadata
-	if _, err = exec.Exec(ctx, `INSERT INTO reef_check_entry_metadata(event_id,entry_config_id,weather,air_temperature_c,latitude,longitude) VALUES($1,$2,NULLIF($3,''),$4,$5,$6) ON CONFLICT(event_id) DO UPDATE SET weather=EXCLUDED.weather,air_temperature_c=EXCLUDED.air_temperature_c,latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude`, eventDBID, entryConfig, m.Weather, m.AirTemperature, m.Latitude, m.Longitude); err != nil {
+	if err = resolveAirSource(ctx, exec, &m, siteID, sub.Event.SurveyDate, sub.Event.EventTime); err != nil {
+		return service.ReefCheckSubmissionResult{}, err
+	}
+	if err = saveEntryMetadata(ctx, exec, eventDBID, entryConfig, m); err != nil {
 		return service.ReefCheckSubmissionResult{}, err
 	}
 

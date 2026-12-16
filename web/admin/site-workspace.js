@@ -1,5 +1,4 @@
 import { mountLocationCharts } from "./location-workspace.js"
-import { stationDescription } from "./site-chart-fields.js"
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -62,7 +61,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
       ],
       String(site.is_active),
     ),
-    `<label class="form-field pc-wide">搜尋海溫測站<input type="search" id="sw-station-search" placeholder="站名或站號"><select name="cwa_station_id" id="sw-station"><option value="${esc(site.cwa_station_id || "")}">${esc(site.cwa_station_name || site.cwa_station_id || "未設定")}</option></select></label><p class="pc-wide" id="sw-station-status" role="status">設定來源：${esc(site.cwa_station_source || "unknown")} ${esc(site.cwa_station_updated_at || "")}</p><button type="button" id="sw-sync">更新測站清單</button><p id="sw-sync-status" role="status"></p>`,
+    `<label class="form-field pc-wide">搜尋氣溫測站<input type="search" id="sw-station-search" placeholder="站名或站號"><select name="cwa_air_station_id" id="sw-station"><option value="${esc(site.cwa_air_station_id || "")}">${esc(site.cwa_air_station_name || site.cwa_air_station_id || "未設定")}</option></select></label><p class="pc-wide" id="sw-station-status" role="status">設定來源：${esc(({manual:"人工指定",imported:"匯入對照",unknown:"未記錄"})[site.cwa_air_station_source] || "未記錄")} ${esc(site.cwa_air_station_updated_at || "")}</p><button type="button" id="sw-sync">重新載入測站清單</button><p id="sw-sync-status" role="status"></p>`,
   ].join("")
   const contentBody =
     select(
@@ -122,14 +121,14 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
         input.is_active = input.is_active === "true"
         if ((input.reef_location_id || null) !== (site.reef_location_id || null) && [...dirty].some(key=>key.startsWith('chart:'))) throw new Error("請先儲存尚未完成的圖表設定，再變更上層地點。")
         // Unrelated saves never turn an automatic/unknown mapping into manual.
-        if (!basicForm.querySelector('[name="cwa_station_id"]').dataset.changed) delete input.cwa_station_id
+        if (!basicForm.querySelector('[name="cwa_air_station_id"]').dataset.changed) delete input.cwa_air_station_id
         const saved = await apiFetch(`/admin/sites/${siteID}`, { method: "PATCH", body: input })
         const previousLocation = site.reef_location_id
         Object.assign(site, saved)
         if (previousLocation !== site.reef_location_id) void mountLocationCharts(body.querySelector("#sw-location-charts"), site.reef_location_id, apiFetch, chartDirty)
-        delete basicForm.querySelector('[name="cwa_station_id"]').dataset.changed
+        delete basicForm.querySelector('[name="cwa_air_station_id"]').dataset.changed
         body.querySelector("#sw-station-status").textContent =
-          `設定來源：${site.cwa_station_source} ${site.cwa_station_updated_at || ""}`
+          `設定來源：${({manual:"人工指定",imported:"匯入對照",unknown:"未記錄"})[site.cwa_air_station_source] || "未記錄"} ${site.cwa_air_station_updated_at || ""}`
       })
       let stations = []
       const stationSelect = body.querySelector("#sw-station")
@@ -137,7 +136,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
         const value = stationSelect.value,
           query = body.querySelector("#sw-station-search").value.toLowerCase()
         const rows = stations.filter((s) => s.id === value || `${s.id} ${s.name_zh}`.toLowerCase().includes(query))
-        stationSelect.innerHTML = `<option value="">不設定測站</option>${rows.map((s) => `<option value="${esc(s.id)}" ${s.id === value ? "selected" : ""}>${esc(s.name_zh)} (${esc(s.id)}) · ${esc(stationDescription(s))}</option>`).join("")}`
+        stationSelect.innerHTML = `<option value="">不設定測站</option>${rows.map((s) => `<option value="${esc(s.id)}" ${s.id === value ? "selected" : ""}>${esc(s.name_zh)} (${esc(s.id)}) · ${esc(s.station_type === "cwb" ? "氣象站" : "自動氣象站")}</option>`).join("")}`
         if (value && !rows.some((s) => s.id === value)) {
           const option = document.createElement("option")
           option.value = value
@@ -148,41 +147,26 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
       }
       const loadStations = async () => {
         try {
-          stations = await apiFetch(`/admin/cwa-marine/stations?site_id=${siteID}`)
+          stations = await apiFetch("/admin/cwa-air/stations")
           renderStations()
         } catch (error) {
           body.querySelector("#sw-station-status").textContent = `測站清單載入失敗：${error.message}`
         }
       }
-      stationSelect.onchange = () => {
-        stationSelect.dataset.changed = "true"
-      }
       body.querySelector("#sw-station-search").oninput = renderStations
+      function stationStatus() {
+        const station = stations.find(s => s.id === stationSelect.value)
+        body.querySelector("#sw-sync-status").textContent = station
+          ? `最近取得資料：${station.last_fetched_at || "尚無紀錄"}。氣溫依調查日期與時間查詢。`
+          : "尚未指定氣溫測站；填報時可手動輸入氣溫。"
+      }
+      stationSelect.onchange = () => { stationSelect.dataset.changed = "true"; stationStatus() }
       body.querySelector("#sw-sync").onclick = async () => {
-        const button = body.querySelector("#sw-sync"),
-          status = body.querySelector("#sw-sync-status")
+        const button = body.querySelector("#sw-sync")
         button.disabled = true
-        status.textContent = "同步中…"
-        try {
-          const r = await apiFetch("/admin/cwa-marine/sync", { method: "POST", body: {} })
-          status.textContent = r.errors?.length ? r.errors.join("；") : `已同步 ${r.stations_count} 個測站`
-          await loadStations()
-          await syncStatus()
-        } catch (e) {
-          status.textContent = e.message
-        } finally {
-          button.disabled = false
-        }
+        try { await loadStations(); stationStatus() } finally { button.disabled = false }
       }
-      async function syncStatus() {
-        try {
-          const s = await apiFetch("/admin/cwa-marine/sync-status")
-          body.querySelector("#sw-sync-status").textContent =
-            `最後成功：${s.last_success_at || "尚無紀錄"} ${s.last_run?.error_message || ""} ${s.last_run?.range_from || ""}—${s.last_run?.range_to || ""}`
-        } catch {}
-      }
-      void loadStations()
-      void syncStatus()
+      void loadStations().then(stationStatus)
 
       const contentForm = body.querySelector('[data-form="content"]')
       let current = null

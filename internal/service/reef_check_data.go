@@ -137,26 +137,32 @@ type ReefDataParticipant struct {
 }
 
 type ReefDataSite struct {
-	ReefLocationID      *int       `json:"reef_location_id"`
-	ReefLocationName    string     `json:"reef_location_name"`
-	SiteCode            string     `json:"site_code"`
-	CWAStationSource    string     `json:"cwa_station_source"`
-	CWAStationUpdatedAt *time.Time `json:"cwa_station_updated_at"`
-	CWAStationUpdatedBy *string    `json:"cwa_station_updated_by"`
-	ID                  int        `json:"id"`
-	NameZH              string     `json:"name_zh"`
-	NameEN              string     `json:"name_en"`
-	Region              string     `json:"region"`
-	County              string     `json:"county"`
-	Location            string     `json:"location"`
-	Latitude            *float64   `json:"latitude"`
-	Longitude           *float64   `json:"longitude"`
-	IsActive            bool       `json:"is_active"`
-	CWAStationID        *string    `json:"cwa_station_id,omitempty"`
-	CWAStationName      *string    `json:"cwa_station_name,omitempty"`
+	CWAAirStationID        *string    `json:"cwa_air_station_id"`
+	CWAAirStationName      *string    `json:"cwa_air_station_name"`
+	CWAAirStationSource    string     `json:"cwa_air_station_source"`
+	CWAAirStationUpdatedAt *time.Time `json:"cwa_air_station_updated_at"`
+	CWAAirStationUpdatedBy *string    `json:"cwa_air_station_updated_by,omitempty"`
+	ReefLocationID         *int       `json:"reef_location_id"`
+	ReefLocationName       string     `json:"reef_location_name"`
+	SiteCode               string     `json:"site_code"`
+	CWAStationSource       string     `json:"cwa_station_source"`
+	CWAStationUpdatedAt    *time.Time `json:"cwa_station_updated_at"`
+	CWAStationUpdatedBy    *string    `json:"cwa_station_updated_by"`
+	ID                     int        `json:"id"`
+	NameZH                 string     `json:"name_zh"`
+	NameEN                 string     `json:"name_en"`
+	Region                 string     `json:"region"`
+	County                 string     `json:"county"`
+	Location               string     `json:"location"`
+	Latitude               *float64   `json:"latitude"`
+	Longitude              *float64   `json:"longitude"`
+	IsActive               bool       `json:"is_active"`
+	CWAStationID           *string    `json:"cwa_station_id,omitempty"`
+	CWAStationName         *string    `json:"cwa_station_name,omitempty"`
 }
 
 type ReefDataSiteInput struct {
+	CWAAirStationID     *string  `json:"cwa_air_station_id,omitempty"`
 	ReefLocationID      *int     `json:"reef_location_id,omitempty"`
 	SiteCode            *string  `json:"site_code,omitempty"`
 	CWAStationUpdatedBy string   `json:"-"`

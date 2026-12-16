@@ -23,9 +23,9 @@ function form(debug) {
     document: {querySelector: node, querySelectorAll: () => [],
       addEventListener: (name, fn) => { handlers[name] = fn; }}
   });
-  for (const file of ['catalog.js', 'app.js']) {
+  for (const file of ['air-temperature.mjs', 'catalog.js', 'app.js']) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-    vm.runInContext(source.replace(/\nrender\(\);\ninitApp\(\);/, '\n'), context);
+    vm.runInContext(source.replace(/^export /gm,'').replace(/^import .*air-temperature.mjs.*\n/m,'').replace(/\nrender\(\);\ninitApp\(\);/, '\n'), context);
   }
   const run = source => vm.runInContext(source, context);
   run('render=()=>{};state.methods=["line"];step=2;');

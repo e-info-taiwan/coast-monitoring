@@ -107,9 +107,19 @@ func (r ReefDataRepository) LocationSeries(ctx context.Context, id int, f servic
 	if err != nil {
 		return out, err
 	}
-	if year == 0 && out.Year != nil {
-		year = *out.Year
+	if year == 0 {
+		switch {
+		case f.FromYear == f.ToYear:
+			year = f.FromYear
+		case f.YearRangeSet || f.FromYear != 1900 || f.ToYear != 2100 || f.Date != "" || f.EventID != "" || len(f.EventIDs) > 0:
+			// Explicit ranges/dates/events already constrain the query. Do not
+			// silently intersect them with the location's latest survey year.
+		case out.Year != nil:
+			// Preserve the initial annual-chart view; history remains unlimited.
+			year = *out.Year
+		}
 	}
+	out.Year = nil
 	if year > 0 {
 		out.Year = &year
 	}
@@ -157,9 +167,9 @@ func (r ReefDataRepository) LocationSeries(ctx context.Context, id int, f servic
  AND ($10::int=0 OR s.id=$10) AND ($4::numeric IS NULL OR e.depth_m=$4) AND ($5='' OR e.event_id=$5)
  AND (cardinality($6::text[])=0 OR e.event_id=ANY($6::text[])) AND ($7='' OR e.survey_date=NULLIF($7,'')::date)
  ), samples AS MATERIALIZED (
- SELECT e.*,a.* FROM selected e CROSS JOIN LATERAL reef_location_chart_samples(e.transect_id,ARRAY(SELECT chart_key FROM reef_chart_definition WHERE chart_key=ANY($8::text[]) AND (period='history' OR extract(year FROM e.survey_date)=$9))) a
+ SELECT e.*,a.* FROM selected e CROSS JOIN LATERAL reef_location_chart_samples(e.transect_id,ARRAY(SELECT chart_key FROM reef_chart_definition WHERE chart_key=ANY($8::text[]) AND ($9::int=0 OR period='history' OR extract(year FROM e.survey_date)=$9))) a
  JOIN reef_chart_definition c ON c.chart_key=a.chart_key
- WHERE c.period='history' OR extract(year FROM e.survey_date)=$9
+ WHERE $9::int=0 OR c.period='history' OR extract(year FROM e.survey_date)=$9
  ) SELECT a.site_id,a.name_zh,a.event_id,a.survey_date::text,NULLIF(NULLIF(replace(a.event_time,'-',':'),'na'),''),a.depth_m::float8,
  a.chart_key,a.key,i.name,c.unit,sum(a.value)::float8,avg(a.value)::float8,stddev_samp(a.value)::float8,(stddev_samp(a.value)/sqrt(NULLIF(count(a.value),0)))::float8,count(a.value)::int,
  to_char(max(a.updated_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')

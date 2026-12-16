@@ -102,12 +102,21 @@ func (r ReefDataRepository) EditEventSubmission(ctx context.Context, id int, sid
 			return err
 		}
 		for path := range in.Resolutions {
+			if strings.HasPrefix(path, "/entry_metadata/air_temperature_reference") || path == "/entry_metadata/air_temperature_source" {
+				return fmt.Errorf("%w: 氣溫來源由系統保存，請修改氣溫數值", service.ErrValidation)
+			}
 			if strings.HasPrefix(path, "/handboard_photos/") || path == "/format" || path == "/event/site_id" || path == "/event/survey_date" || path == "/event/site_name_zh" || path == "/event/site_name_en__lookup" {
 				return fmt.Errorf("%w: 無法修改場次歸屬或來源格式", service.ErrValidation)
 			}
 		}
 		sub, err := service.ResolveMerge(fields, in.Resolutions)
 		if err != nil {
+			return err
+		}
+		if _, changed := in.Resolutions["/entry_metadata/air_temperature_c"]; changed {
+			sub.EntryMetadata.SetManualAirTemperature()
+		}
+		if err = resolveAirSource(ctx, db, &sub.EntryMetadata, sub.Event.SiteID, sub.Event.SurveyDate, sub.Event.EventTime); err != nil {
 			return err
 		}
 		sub.Event.SiteNameZH = review.Event.SiteName
@@ -246,7 +255,11 @@ func applyWorkingPayload(ctx context.Context, db DBTX, id int, sub service.ReefC
 	}
 
 	m := sub.EntryMetadata
-	if _, err := db.Exec(ctx, `UPDATE reef_check_entry_metadata SET weather=NULLIF($2,''),air_temperature_c=$3,latitude=$4,longitude=$5 WHERE event_id=$1`, id, m.Weather, m.AirTemperature, m.Latitude, m.Longitude); err != nil {
+	if err := resolveAirSource(ctx, db, &m, sub.Event.SiteID, sub.Event.SurveyDate, sub.Event.EventTime); err != nil {
+		return err
+	}
+	sub.EntryMetadata = m
+	if err := saveEntryMetadata(ctx, db, id, nil, m); err != nil {
 		return err
 	}
 	// Retain original handboard tokens and the historical unit of each observation.
@@ -294,6 +307,17 @@ func (r ReefDataRepository) MergeEvent(ctx context.Context, id int, in service.E
 		}
 		sub, err := service.ResolveMerge(review.Fields, in.Resolutions)
 		if err != nil {
+			return err
+		}
+		// A custom measurement must not inherit an automatic source belonging
+		// to a different value. Selecting an existing value retains its evidence.
+		if _, changed := in.Resolutions["/entry_metadata/air_temperature_c"]; changed {
+			ref := sub.EntryMetadata.AirTemperatureReference
+			if ref == nil || sub.EntryMetadata.AirTemperature == nil || ref.Temperature != *sub.EntryMetadata.AirTemperature {
+				sub.EntryMetadata.SetManualAirTemperature()
+			}
+		}
+		if err = resolveAirSource(ctx, db, &sub.EntryMetadata, sub.Event.SiteID, sub.Event.SurveyDate, sub.Event.EventTime); err != nil {
 			return err
 		}
 		sub.Event.SiteNameZH = review.Event.SiteName

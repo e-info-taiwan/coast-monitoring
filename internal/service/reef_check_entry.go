@@ -7,10 +7,12 @@ import (
 )
 
 type ReefCheckEntryMetadata struct {
-	Weather        string   `json:"weather"`
-	AirTemperature *float64 `json:"air_temperature_c"`
-	Latitude       *float64 `json:"latitude"`
-	Longitude      *float64 `json:"longitude"`
+	AirTemperatureSource    string                   `json:"air_temperature_source"`
+	AirTemperatureReference *AirTemperatureReference `json:"air_temperature_reference"`
+	Weather                 string                   `json:"weather"`
+	AirTemperature          *float64                 `json:"air_temperature_c"`
+	Latitude                *float64                 `json:"latitude"`
+	Longitude               *float64                 `json:"longitude"`
 }
 type ReefCheckPointBleachingSummary struct {
 	ReefBleachingRate
@@ -98,6 +100,9 @@ func (s *ReefCheckSurveySubmission) validateTabletEntry() error {
 	}
 	if m.AirTemperature != nil && (!finite(*m.AirTemperature) || *m.AirTemperature < -20 || *m.AirTemperature > 60) {
 		return bad("氣溫範圍無效")
+	}
+	if err := m.ValidateAirSource(); err != nil {
+		return err
 	}
 	methods := map[string]bool{}
 	morphology := ""

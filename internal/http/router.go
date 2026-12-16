@@ -90,6 +90,7 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Patch("/reef-check-data/transects/{id}", deps.AdminHandlers.UpdateReefDataTransect)
 		r.Get("/reef-check-data/handboard-photos/{photo}", deps.AdminHandlers.ReefHandboardPhoto)
 		r.Get("/reef-check-data/air-temperature", deps.AdminHandlers.ReefAirEnvironment)
+		r.Get("/cwa-air/stations", deps.AdminHandlers.ReefAirStations)
 		r.Get("/reef-check-data/sites", deps.AdminHandlers.ReefDataSites)
 		r.Get("/reef-check-data/users", deps.AdminHandlers.ReefDataUsers)
 		r.Get("/reef-check-data/divers", deps.AdminHandlers.ReefDataDivers)

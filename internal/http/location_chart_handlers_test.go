@@ -43,7 +43,7 @@ func TestLocationChartJSONCSVFiltersAndFailures(t *testing.T) {
 	router := chi.NewRouter()
 	router.Get("/locations/{id}/series", h.LocationCharts)
 	router.Get("/locations/{id}/export.csv", h.LocationCharts)
-	query := "?year=2025&site_id=102&chart_keys=algae_history&depth_m=5&event_ids=recorded,missing"
+	query := "?from_year=2024&to_year=2024&site_id=102&chart_keys=algae_history&depth_m=5&event_ids=recorded,missing"
 	for _, path := range []string{"/locations/7/series", "/locations/7/export.csv"} {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest("GET", path+query, nil))
@@ -75,17 +75,19 @@ func TestLocationChartJSONCSVFiltersAndFailures(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(fake.filters[0], fake.filters[1]) || fake.filters[0].SiteID != 102 || fake.years[0] != 2025 || !reflect.DeepEqual(fake.keys[0], []string{"algae_history"}) {
+	if !reflect.DeepEqual(fake.filters[0], fake.filters[1]) || fake.filters[0].SiteID != 102 || fake.filters[0].FromYear != 2024 || fake.filters[0].ToYear != 2024 || !fake.filters[0].YearRangeSet || fake.years[0] != 0 || fake.years[1] != 0 || !reflect.DeepEqual(fake.keys[0], []string{"algae_history"}) {
 		t.Fatal("JSON/CSV filters differ")
 	}
 	if time.Until(fake.deadline) > 20*time.Second || time.Until(fake.deadline) < 19*time.Second {
 		t.Fatal("missing query deadline")
 	}
-	for _, query := range []string{"year=bad", "site_id=0", "charts=taxa", "taxon_ids=42", "depth_m=bad"} {
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest("GET", "/locations/7/series?"+query, nil))
-		if rec.Code != 400 {
-			t.Fatalf("%s: %d", query, rec.Code)
+	for _, query := range []string{"year=bad", "site_id=0", "charts=taxa", "taxon_ids=42", "depth_m=bad", "from_year=bad", "to_year=2101", "from_year=2025&to_year=2024"} {
+		for _, path := range []string{"/locations/7/series", "/locations/7/export.csv"} {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest("GET", path+"?"+query, nil))
+			if rec.Code != 400 {
+				t.Fatalf("%s?%s: %d", path, query, rec.Code)
+			}
 		}
 	}
 	fake.err = context.DeadlineExceeded
@@ -95,6 +97,44 @@ func TestLocationChartJSONCSVFiltersAndFailures(t *testing.T) {
 		if rec.Code != 504 {
 			t.Fatalf("timeout became success: %d", rec.Code)
 		}
+	}
+}
+
+func TestLocationChartYearRangeForwarding(t *testing.T) {
+	for _, tc := range []struct {
+		query                string
+		from, to, legacyYear int
+		explicit             bool
+	}{
+		{"", 1900, 2100, 0, false},
+		{"from_year=2024&to_year=2025", 2024, 2025, 0, true},
+		{"to_year=2024", 1900, 2024, 0, true},
+		{"from_year=2024", 2024, 2100, 0, true},
+		{"from_year=1900&to_year=2100", 1900, 2100, 0, true},
+		{"year=2024", 1900, 2100, 2024, false},
+		{"year=2025&from_year=2024&to_year=2024", 2024, 2024, 2025, true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			fake := &locationChartFake{}
+			h := &PublicHandlers{Content: fake}
+			router := chi.NewRouter()
+			router.Get("/locations/{id}/series", h.LocationCharts)
+			router.Get("/locations/{id}/export.csv", h.LocationCharts)
+			for _, path := range []string{"/locations/7/series", "/locations/7/export.csv"} {
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, httptest.NewRequest("GET", path+"?"+tc.query, nil))
+				if rec.Code != 200 {
+					t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+				}
+			}
+			if len(fake.filters) != 2 || !reflect.DeepEqual(fake.filters[0], fake.filters[1]) {
+				t.Fatal("JSON/CSV filters differ")
+			}
+			f := fake.filters[0]
+			if f.FromYear != tc.from || f.ToYear != tc.to || f.YearRangeSet != tc.explicit || fake.years[0] != tc.legacyYear || fake.years[1] != tc.legacyYear {
+				t.Fatalf("range/legacy year changed: %+v %v", f, fake.years)
+			}
+		})
 	}
 }
 

@@ -1,7 +1,8 @@
 import { renderSubmissionEditor } from "./submission-editor.js"
+import {airSourceText} from "../public/reef-check/air-temperature.mjs"
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
 const labels = {pending:"待第一位核對",merged:"待第二位核對",confirmed:"兩位核對完成"}
-const fields = {fish_size_mode:"魚類體長模式",fish_length_mode:"魚類體長模式",classify_hard_coral:"分類硬珊瑚型態",coral_morphology:"硬珊瑚型態",rkc_bleaching_note:"新死珊瑚說明",other_damage_note:"其他損害說明",missing_reason:"未記錄原因",raw_input_code:"原始手板代碼",source_unit:"原始記錄單位",start_time:"開始時間",team_leader:"隊長",team_scientist:"科學指導員",visibility_min_m:"最低能見度",visibility_max_m:"最高能見度",taxon_name_en__lookup:"物種名稱",taxon_size_class__lookup:"體長級距",method:"調查方法",is_bleached:"是否白化",event:"場次",entry_metadata:"環境資訊",event_time:"場次時間",survey_date:"調查日期",depth_m:"深度",latitude:"觀測緯度",longitude:"觀測經度",cwa_station_id:"氣象署測站",weather:"天氣",air_temperature_c:"氣溫",transects:"調查方法",substrate_points:"底質測點",substrate_bleaching:"白化",belt_observations:"物種觀測",impact_observations:"環境衝擊",mud_audit:"泥下紀錄",count:"數量",raw_value:"觀測值",substrate_code:"底質代碼",health_status:"健康狀態",record_status:"記錄狀態",recorders:"記錄者",water_temp_c:"水溫",comments:"備註"}
+const fields = {air_temperature_source:"氣溫來源",air_temperature_reference:"氣溫來源紀錄",fish_size_mode:"魚類體長模式",fish_length_mode:"魚類體長模式",classify_hard_coral:"分類硬珊瑚型態",coral_morphology:"硬珊瑚型態",rkc_bleaching_note:"新死珊瑚說明",other_damage_note:"其他損害說明",missing_reason:"未記錄原因",raw_input_code:"原始手板代碼",source_unit:"原始記錄單位",start_time:"開始時間",team_leader:"隊長",team_scientist:"科學指導員",visibility_min_m:"最低能見度",visibility_max_m:"最高能見度",taxon_name_en__lookup:"物種名稱",taxon_size_class__lookup:"體長級距",method:"調查方法",is_bleached:"是否白化",event:"場次",entry_metadata:"環境資訊",event_time:"場次時間",survey_date:"調查日期",depth_m:"深度",latitude:"觀測緯度",longitude:"觀測經度",cwa_station_id:"氣象署測站",weather:"天氣",air_temperature_c:"氣溫",transects:"調查方法",substrate_points:"底質測點",substrate_bleaching:"白化",belt_observations:"物種觀測",impact_observations:"環境衝擊",mud_audit:"泥下紀錄",count:"數量",raw_value:"觀測值",substrate_code:"底質代碼",health_status:"健康狀態",record_status:"記錄狀態",recorders:"記錄者",water_temp_c:"水溫",comments:"備註"}
 const pathLabel = path => {
  const parts=path.split("/").filter(Boolean).map(p=>p.replaceAll("~1","/").replaceAll("~0","~"))
  const names={line:"底質",belt_fish:"魚類",belt_invert:"無脊椎",fish:"魚類",invert:"無脊椎",rare:"罕見生物",surface:"表層",down:"泥下",trash:"垃圾",coral_damage:"珊瑚損害",bleaching:"白化",disease:"疾病"}
@@ -23,7 +24,7 @@ function manualValue(field,text) {
  if(typeof example==="boolean"){if(["是","true"].includes(text.trim()))return true;if(["否","false"].includes(text.trim()))return false;throw Error("請填是或否")}
  return text
 }
-const valueLabel = v => v === null ? "未記錄" : typeof v === "string" ? (v || "空白") : JSON.stringify(v)
+const valueLabel = v => v && typeof v === "object" && v.station_id && v.observed_at ? airSourceText({air_temperature_c:v.air_temperature_c,air_temperature_source:"cwa_codis",air_temperature_reference:v}) : v === null ? "未記錄" : typeof v === "string" ? (v || "空白") : JSON.stringify(v)
 
 export async function mountEventMerge(root, eventID, apiFetch, onChanged, options = {}) {
  root.innerHTML = '<p role="status">正在載入多人紀錄…</p>'
@@ -35,7 +36,7 @@ export async function mountEventMerge(root, eventID, apiFetch, onChanged, option
   const contributors = new Map([[0,"場次共用資訊"],...review.submissions.map(s => [s.id, `#${s.id} ${(s.recorder_names||[]).join("、") || s.submitted_by || "活動代碼填報者"}`])])
   const conflicts=review.fields.filter(f=>f.conflict&&!f.path.endsWith("/recorders"))
   const photos=new Map();for(const source of [...review.submissions,{payload:review.candidate}]){let payload=source.payload;if(typeof payload==='string'){try{payload=JSON.parse(payload)}catch{continue}}for(const p of payload?.handboard_photos||[])photos.set(p.id,p)}
-  root.innerHTML=`<header><h3>多人紀錄合併與確認</h3><p>審核狀態：<strong>${escape(labels[e.review_status]||e.review_status)}</strong> · ${review.submissions.length} 份紀錄 · ${conflicts.length} 個差異</p></header>
+  root.innerHTML=`<header><h3>多人紀錄合併與確認</h3><p>${escape(airSourceText(e.entry_metadata))}</p><p>審核狀態：<strong>${escape(labels[e.review_status]||e.review_status)}</strong> · ${review.submissions.length} 份紀錄 · ${conflicts.length} 個差異</p></header>
    ${e.publication_status==="published"?'<p class="pc-public-version-notice">公開網站持續顯示原已發布版本；下方草稿與合併結果尚未公開。</p>':""}
    <button type="button" class="primary-button" data-start-edit>${review.submissions.length?"修改草稿":"修改"}</button>
    ${photos.size?`<section><h3>手板照片</h3><div class="handboard-photos">${[...photos.values()].map(p=>`<figure><a href="/api/admin/reef-check-data/handboard-photos/${encodeURIComponent(p.id)}" target="_blank" rel="noopener"><img src="/api/admin/reef-check-data/handboard-photos/${encodeURIComponent(p.id)}" alt="${escape(({line:'底質',belt_fish:'魚類',belt_invert:'無脊椎'})[p.method]||'手板')}照片" loading="lazy"></a><figcaption>${escape(({line:'底質',belt_fish:'魚類',belt_invert:'無脊椎'})[p.method]||p.method)}</figcaption></figure>`).join('')}</div></section>`:''}

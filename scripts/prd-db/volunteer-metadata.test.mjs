@@ -21,7 +21,8 @@ function setup({debug=false,local=false}={}){
   throw Error('Unexpected request '+path)
  }
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__entryRun=source=>eval(source);')
+ w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
+ w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__entryRun=source=>eval(source);')
  const run=source=>w.__entryRun(source)
  w.entryBoardFixture=boardFixture(w);run('applyEntryBoard(window.entryBoardFixture)')
  run(`state.activityCode='RC-FIXTURE';state.activity={name:'測試活動',site_ids:[1,2,3],start_date:'2026-11-06',end_date:'2026-11-08'};state.methods=['line'];state.meta.date='2026-11-06';step=1;render();`)
@@ -463,5 +464,22 @@ test('handboard image input enables after site selection, uploads bytes and atta
   assert.equal(f.w.document.querySelector('#handboard-photo-panel img').getAttribute('src'),'blob:photo-fixture')
   f.input('[data-meta="date"]','2026-11-07');f.input('[data-meta="date"]','2026-11-07','change');assert.ok(f.run('metaErrors().some(e=>e.includes("照片"))'))
   f.w.document.querySelector('[data-action="remove-photo"]').click();assert.equal(f.run('payload().handboard_photos.length'),0)
+ }finally{f.w.close()}
+})
+
+test('volunteer source is retained across draft rendering and cleared by manual editing',async()=>{
+ const f=setup();try{
+  await f.run('initApp()');f.selectSite('MeiRenDong');f.input('[data-time-part="hour"]','15');f.input('[data-time-part="minute"]','40','change')
+  const reference={id:'00000000-0000-4000-8000-000000000001',site_id:1,survey_date:'2026-11-06',event_time:'15:40',station_id:'ST01',station_name:'測試氣溫站',air_temperature_c:0,observed_at:'2026-11-06T07:00:00Z',fetched_at:'2026-11-07T01:00:00Z'}
+  f.requests[0].resolve({ok:true,json:async()=>({station_id:'ST01',air_temperature_c:0,reference})});await flush()
+  assert.equal(f.run('payload().entry_metadata.air_temperature_source'),'cwa_codis')
+  assert.equal(f.run('payload().entry_metadata.air_temperature_reference.id'),reference.id)
+  f.run('render()')
+  assert.equal(f.run('payload().entry_metadata.air_temperature_c'),0)
+  assert.equal(f.run('payload().entry_metadata.air_temperature_reference.fetched_at'),reference.fetched_at)
+  assert.match(f.w.document.querySelector('#air-source').textContent,/氣象署自動帶入.*測試氣溫站.*觀測.*取得/)
+  f.input('[data-meta="airTemperature"]','24')
+  assert.equal(f.run('payload().entry_metadata.air_temperature_source'),'manual')
+  assert.equal(f.run('payload().entry_metadata.air_temperature_reference'),null)
  }finally{f.w.close()}
 })

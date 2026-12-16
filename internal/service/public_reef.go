@@ -27,6 +27,8 @@ type PublicReefFilter struct {
 	Unit         string    `json:"unit"`
 	SizeClass    string    `json:"size_class"`
 	FishSizeMode string    `json:"fish_size_mode"`
+	// Distinguish an explicit full range (1900–2100) from an omitted range.
+	YearRangeSet bool `json:"-"`
 }
 
 func ParsePublicReefFilter(q url.Values) (PublicReefFilter, error) {
@@ -36,6 +38,7 @@ func ParsePublicReefFilter(q url.Values) (PublicReefFilter, error) {
 	}
 	for key, dst := range map[string]*int{"from_year": &f.FromYear, "to_year": &f.ToYear} {
 		if s := q.Get(key); s != "" {
+			f.YearRangeSet = true
 			n, e := strconv.Atoi(s)
 			if e != nil || n < 1900 || n > 2100 {
 				return bad()

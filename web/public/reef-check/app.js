@@ -1,4 +1,5 @@
 'use strict';
+import {airMetadata, airSourceText} from './air-temperature.mjs';
 /* Offline, framework-free prototype. All persisted values are escaped on render. */
 const C = window.REEF;
 const DEBUG = new URLSearchParams(window.location.search).get('debug')==='1';
@@ -109,7 +110,7 @@ function button(text,action,extra='',kind=''){return `<button type="button" clas
 function intro(n,title,description=''){return `<section class="page-intro"><h1>${title}</h1>${description?`<p>${description}</p>`:''}</section>`;}
 function render(){
   lastCell=null;
-  if(environmentDraft!==state.id){environmentDraft=state.id;invalidateEnvironment();}
+  if(environmentDraft!==state.id){environmentDraft=state.id;invalidateEnvironment(false);}
   const debugLink=$('#debug-mode-link');
   debugLink.hidden=window.location.protocol!=='file:'&&!DEBUG;
   debugLink.href=DEBUG?'?':'?debug=1';
@@ -186,7 +187,7 @@ function environmentRequest(){
   if(DEBUG||window.location.protocol==='file:'||!state.activity||!state.activityCode||!siteId()||!/^\d{4}-\d{2}-\d{2}$/.test(state.meta.date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(state.meta.time))return null;
   return {activity_code:state.activityCode,site_id:siteId(),survey_date:state.meta.date,event_time:state.meta.time};
 }
-function invalidateEnvironment(){if(state.airTemperatureAuto!=null&&String(state.meta.airTemperature)===String(state.airTemperatureAuto)){state.meta.airTemperature='';const field=$('[data-meta="airTemperature"]');if(field)field.value='';}state.airTemperatureAuto=null;environmentVersion++;environmentPreview={key:'',status:'idle',data:null};updateEnvironmentPanel();}
+function invalidateEnvironment(clearAuto=true){if(clearAuto){if(state.airTemperatureAuto!=null&&String(state.meta.airTemperature)===String(state.airTemperatureAuto)){state.meta.airTemperature='';const field=$('[data-meta="airTemperature"]');if(field)field.value='';}state.airTemperatureAuto=null;state.airTemperatureReference=null;if(state.airTemperatureSource==='cwa_codis')state.airTemperatureSource='unknown';}environmentVersion++;environmentPreview={key:'',status:'idle',data:null};updateEnvironmentPanel();}
 function environmentMarkup(){
   const ref=environmentPreview,reminder='若鄰近有測站但未抓到資料，請至後台確認樣點附近測站。';
   if(DEBUG||window.location.protocol==='file:')return '<b>氣象署參考氣溫</b><p>本機／測試模式不查詢正式氣溫。</p>';
@@ -200,23 +201,24 @@ function environmentMarkup(){
   }
   return '<b>氣象署參考氣溫</b><p>選好樣點、日期與開始時間後查詢；時間未記錄時請手動填寫氣溫。</p>';
 }
-function updateEnvironmentPanel(){if(step!==1)return;const el=$('#environment-reference');if(el)el.innerHTML=environmentMarkup();}
+function updateEnvironmentPanel(){if(step!==1)return;const el=$('#environment-reference');if(el)el.innerHTML=environmentMarkup();const source=$('#air-source');if(source)source.textContent=airSourceText(airMetadata(state.meta.airTemperature,state.airTemperatureReference,state.airTemperatureSource||'unknown'));}
 async function refreshEnvironment(force=false){
   const input=environmentRequest();if(!input){if(environmentPreview.key)invalidateEnvironment();else updateEnvironmentPanel();return;}
   const key=JSON.stringify(input),draft=state.id;
   if(!force&&environmentPreview.key===key){updateEnvironmentPanel();return;}
-  if(state.airTemperatureAuto!=null&&String(state.meta.airTemperature)===String(state.airTemperatureAuto)){state.meta.airTemperature='';const field=$('[data-meta="airTemperature"]');if(field)field.value='';}state.airTemperatureAuto=null;
+  const savedRef=state.airTemperatureReference;
+  if(savedRef&&(savedRef.site_id!==input.site_id||savedRef.survey_date!==input.survey_date||savedRef.event_time!==input.event_time))invalidateEnvironment();
   const version=++environmentVersion;environmentPreview={key,status:'loading',data:null};updateEnvironmentPanel();
   try{
     const response=await fetch('/api/public/reef-check/entry-environment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),credentials:'include'});
     if(!response.ok)throw new Error('environment unavailable');const data=await response.json();
     if(version!==environmentVersion||state.id!==draft||JSON.stringify(environmentRequest())!==key)return;
     environmentPreview={key,status:'ready',data};
-    if(data.air_temperature_c!=null&&state.meta.airTemperature===''){state.meta.airTemperature=String(data.air_temperature_c);state.airTemperatureAuto=state.meta.airTemperature;const field=$('[data-meta="airTemperature"]');if(field)field.value=state.meta.airTemperature;persist();}
+    if(data.air_temperature_c!=null&&(state.meta.airTemperature===''||(state.airTemperatureSource==='cwa_codis'&&String(state.meta.airTemperature)===String(state.airTemperatureAuto)))){state.meta.airTemperature=String(data.air_temperature_c);state.airTemperatureAuto=state.meta.airTemperature;state.airTemperatureReference=data.reference||null;state.airTemperatureSource=data.reference?'cwa_codis':'unknown';const field=$('[data-meta="airTemperature"]');if(field)field.value=state.meta.airTemperature;persist();}
   }catch(_){if(version!==environmentVersion||state.id!==draft||JSON.stringify(environmentRequest())!==key)return;environmentPreview={key,status:'error',data:null};}
   updateEnvironmentPanel();
 }
-function temperatureFields(){return `${field('手板實測水溫（°C）','temperature','number',false,'','min="0" max="45" step="0.1" placeholder="例如 27.5"')}<aside id="environment-reference" class="environment-reference wide" aria-live="polite">${environmentMarkup()}</aside>`;}
+function temperatureFields(){return `${field('手板實測水溫（°C）','temperature','number',false,'','min="0" max="45" step="0.1" placeholder="例如 27.5"')}<aside id="environment-reference" class="environment-reference wide" aria-live="polite">${environmentMarkup()}</aside><p id="air-source" class="wide" role="status">${esc(airSourceText(airMetadata(state.meta.airTemperature,state.airTemperatureReference,state.airTemperatureSource||'unknown')))}</p>`;}
 function depthChoice(){
   if(state.depthChoice==='other')return 'other';
   const v=state.meta.depth;
@@ -536,7 +538,7 @@ function payload(draft=false){
     activity_code:state.activityCode,
     ...(m.eventDBID ? {event_db_id:Number(m.eventDBID)} : {}),
     handboard_photos:(state.handboardPhotos||[]).map(({id,method})=>({id,method})),
-    entry_metadata:{weather:m.weather,air_temperature_c:asNumber(m.airTemperature),latitude:asNumber(m.latitude),longitude:asNumber(m.longitude)},
+    entry_metadata:{weather:m.weather,...airMetadata(m.airTemperature,state.airTemperatureReference,state.airTemperatureSource||'unknown'),latitude:asNumber(m.latitude),longitude:asNumber(m.longitude)},
     rkc_bleaching_note:state.rkcNote,
     other_damage_note:state.otherDamageNote,
     bleaching_mode:'point_marks',
@@ -683,7 +685,7 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.matches('[data-handboard-photo]')){void uploadHandboardPhoto(el);return;}
   if(el.dataset.timePart){el.value=setTimePart(el.dataset.timePart,el.value,true);persist();void refreshEnvironment();return;}
-  if(el.dataset.meta==='airTemperature')state.airTemperatureAuto=null;
+  if(el.dataset.meta==='airTemperature'){state.airTemperatureAuto=null;state.airTemperatureReference=null;state.airTemperatureSource='manual';}
   if(el.dataset.meta==='site'){state.meta.site=el.value;applySiteCoordinates(true);persist();updateCoordinateFields();invalidateEnvironment();void refreshEnvironment();}
   if(el.dataset.meta==='date')void refreshEnvironment();
   if(['site','date'].includes(el.dataset.meta)){const panel=$('#handboard-photo-panel');if(panel)panel.outerHTML=handboardPhotoPanel();}
@@ -701,7 +703,7 @@ document.addEventListener('change',e=>{
   if(el.id==='acknowledge'){state.ack=el.checked;persist(false);}
 });
 document.addEventListener('input',e=>{const el=e.target;if(el.matches('[data-handboard-photo]')){void uploadHandboardPhoto(el);return;}
-  if(el.dataset.timePart){el.value=setTimePart(el.dataset.timePart,el.value);el.setAttribute('aria-invalid',String(el.value!==''&&Number(el.value)>(el.dataset.timePart==='hour'?23:59)));persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'請填完整的 24 小時制開始時間。';return;}if(el.hasAttribute('data-activity-code')){state.activityCode=el.value;state.activity=null;persist();}if(el.dataset.rareDetail){state.rareDetails[el.dataset.rowId]={...(state.rareDetails[el.dataset.rowId]||{}),[el.dataset.rareDetail]:el.value};persist();}if(el.dataset.meta){if(el.dataset.meta==='airTemperature')state.airTemperatureAuto=null;state.meta[el.dataset.meta]=el.value;if(['latitude','longitude'].includes(el.dataset.meta)){state.coordinateOrigin=null;updateCoordinateFields();}persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'選擇有 siteCode 的樣點並填好日期與深度後產生識別；時間未記錄可留白。';}if(el.dataset.recorder){state.recorders[el.dataset.recorder]=el.value;persist();}if(el.dataset.state){state[el.dataset.state]=el.value;persist();if(step===3){$('#review-issues').innerHTML=issueMarkup(issues());$('#acknowledge').checked=false;}}if(el.dataset.cell){const k=el.dataset.cell,key=el.dataset.key,old=state[k][key]||'',v=k==='line'||k==='down'?el.value.trim():normalizeNumber(el.value);state[k][key]=v;if(k==='line'&&validCode(v)&&normalizeCode(v)!==normalizeCode(old)&&state.down[key])delete state.down[key];if(k==='line'&&normalizeCode(old)!==normalizeCode(v))delete state.healthStatus[key];if(k==='line'||k==='down')state.linePhase='entry';if(k==='line'&&/^SI[（(]SI[）)]$/i.test(el.value.trim()))state.down[key]='SI';persist();updateCounters();}});
+  if(el.dataset.timePart){el.value=setTimePart(el.dataset.timePart,el.value);el.setAttribute('aria-invalid',String(el.value!==''&&Number(el.value)>(el.dataset.timePart==='hour'?23:59)));persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'請填完整的 24 小時制開始時間。';return;}if(el.hasAttribute('data-activity-code')){state.activityCode=el.value;state.activity=null;persist();}if(el.dataset.rareDetail){state.rareDetails[el.dataset.rowId]={...(state.rareDetails[el.dataset.rowId]||{}),[el.dataset.rareDetail]:el.value};persist();}if(el.dataset.meta){if(el.dataset.meta==='airTemperature'){state.airTemperatureAuto=null;state.airTemperatureReference=null;state.airTemperatureSource='manual';}state.meta[el.dataset.meta]=el.value;if(el.dataset.meta==='airTemperature')updateEnvironmentPanel();if(['latitude','longitude'].includes(el.dataset.meta)){state.coordinateOrigin=null;updateCoordinateFields();}persist();$('#event-preview').textContent=eventId()?`氣瓶識別：${eventId()}`:'選擇有 siteCode 的樣點並填好日期與深度後產生識別；時間未記錄可留白。';}if(el.dataset.recorder){state.recorders[el.dataset.recorder]=el.value;persist();}if(el.dataset.state){state[el.dataset.state]=el.value;persist();if(step===3){$('#review-issues').innerHTML=issueMarkup(issues());$('#acknowledge').checked=false;}}if(el.dataset.cell){const k=el.dataset.cell,key=el.dataset.key,old=state[k][key]||'',v=k==='line'||k==='down'?el.value.trim():normalizeNumber(el.value);state[k][key]=v;if(k==='line'&&validCode(v)&&normalizeCode(v)!==normalizeCode(old)&&state.down[key])delete state.down[key];if(k==='line'&&normalizeCode(old)!==normalizeCode(v))delete state.healthStatus[key];if(k==='line'||k==='down')state.linePhase='entry';if(k==='line'&&/^SI[（(]SI[）)]$/i.test(el.value.trim()))state.down[key]='SI';persist();updateCounters();}});
 document.addEventListener('input',e=>{const el=e.target;if(!['line','down'].includes(el.dataset.cell))return;const issue=updateSubstrateField(el);setFieldFocus(`<b>${esc(el.getAttribute('aria-label'))}</b> · ${esc(issue?issue.message:normalizeCode(el.value)==='NA'?'未記錄，完成前請說明原因。':el.value)}`);});
 document.addEventListener('input',e=>{const el=e.target;if(el.dataset.timePart||['site','date'].includes(el.dataset.meta)||el.hasAttribute('data-activity-code'))invalidateEnvironment();});
 document.addEventListener('focusin',e=>{const el=e.target;if(el.dataset.cell){lastCell=el;el.dataset.previous=state[el.dataset.cell][el.dataset.key]||'';const issue=el.value&&['line','down'].includes(el.dataset.cell)?substrateIssue(el.value,el.dataset.cell==='down'):null;setFieldFocus(`<b>${esc(el.getAttribute('aria-label'))}</b>${issue?' · '+esc(issue.message):''}`);}});

@@ -1,3 +1,4 @@
+import {airMetadata, airSourceText} from "../public/reef-check/air-temperature.mjs"
 import { substrateDisplay } from './substrate-display.mjs'
 const methods = { line: "底質 Line", belt_fish: "魚類 Belt", belt_invert: "無脊椎・罕見生物・環境影響" }
 const reportFormats = { headquarters: "珊瑚礁體檢總部上傳格式", taibif: "TaiBIF 上傳格式", internal: "內部科導分析格式" }
@@ -813,6 +814,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
       </div>
     `
 
+    let airReference=null, airSource="unknown"
     showDialog({
       title: "新增 Reef Check 調查場次",
       bodyHTML,
@@ -826,7 +828,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         async function fetchAir(){
           const request=++seq
           if(automatic!==null&&tempInput.value===automatic)tempInput.value=''
-          automatic=null
+          automatic=null;airReference=null;if(airSource==='cwa_codis')airSource='unknown'
           if(!siteSel.value||!dateInput.value)return
           hint.textContent='正在查詢氣象署氣溫…';fetchBtn.disabled=true
           try{
@@ -834,11 +836,12 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
             if(request!==seq||!overlay.isConnected)return
             stationDisplay.value=data.station_name?`${data.station_name} (${data.station_id})`:'未配對氣溫測站'
             hint.textContent=data.message||'氣溫查詢完成'
-            if(data.air_temperature_c!=null&&tempInput.value===''){automatic=String(data.air_temperature_c);tempInput.value=automatic}
+            if(data.air_temperature_c!=null&&tempInput.value===''){automatic=String(data.air_temperature_c);tempInput.value=automatic;airReference=data.reference;airSource=data.reference?'cwa_codis':'unknown'}
+            hint.textContent += ' · '+airSourceText(airMetadata(tempInput.value,airReference,airSource))
           }catch(error){if(request===seq)hint.textContent=`氣溫查詢失敗：${error.message}；可手動填寫。`}
           finally{if(request===seq)fetchBtn.disabled=false}
         }
-        tempInput.oninput=()=>{automatic=null}
+        tempInput.oninput=()=>{automatic=null;airReference=null;airSource='manual';hint.textContent=airSourceText(airMetadata(tempInput.value,null,'manual'))}
         siteSel.addEventListener('change',()=>{void fetchAir()})
         dateInput.addEventListener('change',()=>{void fetchAir()})
         timeInput.addEventListener('change',()=>{void fetchAir()})
@@ -876,7 +879,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
  fish_size_mode:String(f.get("fish_size_mode")),
           cwa_station_id: cwaStationID,
           sea_temp_source:"manual",
-          entry_metadata:{air_temperature_c:f.get("air_temperature_c")===""?null:Number(f.get("air_temperature_c")),latitude:f.get("latitude")===""?null:Number(f.get("latitude")),longitude:f.get("longitude")===""?null:Number(f.get("longitude"))},
+          entry_metadata:{...airMetadata(f.get("air_temperature_c"),airReference,airSource),latitude:f.get("latitude")===""?null:Number(f.get("latitude")),longitude:f.get("longitude")===""?null:Number(f.get("longitude"))},
         }
         if (waterTempC !== null) {
           body.water_temp_c = waterTempC

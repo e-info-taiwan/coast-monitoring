@@ -1,3 +1,4 @@
+import {airMetadata, airSourceText} from "../../public/reef-check/air-temperature.mjs"
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -40,12 +41,12 @@ async function setup({stations = [{id: '1106', name_zh: '龍洞', area_name: '�
   let overlay
   const panel = new Element()
   const context = vm.createContext({
-    URLSearchParams, console, substrateDisplay,
+    URLSearchParams, console, substrateDisplay, airMetadata, airSourceText,
     window: {addEventListener() {}},
     document: {createElement: () => new Element(), body: {appendChild(el) { overlay = el }}},
     FormData: class { constructor(form) { this.data = form.data } get(k) { return this.data[k] ?? null } getAll(k) { return this.data[k] || [] } },
   })
-  vm.runInContext(source.replace(/^import .*substrate-display\.mjs.*$/m, '').replace('export function createReefData', 'function createReefData'), context)
+  vm.runInContext(source.replace(/^import .*$/gm, '').replace('export function createReefData', 'function createReefData'), context)
   const app = context.createReefData({onCount() {}, apiFetch: async (path, options) => {
     calls.push({path, options})
     if (path.endsWith('/stations')) { if (stations instanceof Error) throw stations; return stations }
@@ -94,5 +95,22 @@ test('missing air temperature and request errors allow manual data entry',async(
  for(const temperature of [async()=>({air_temperature_c:null,message:'當日沒有可用氣溫'}),async()=>{throw Error('來源暫停')}]){
   const {node,overlay}=await setup({temperature});node('rd-create-site').value='1';node('rd-create-site').handlers.change();await tick()
   assert.equal(node('rd-create-air-temp').value,'');assert.match(node('rd-cwa-temp-hint').textContent,/沒有可用氣溫|氣溫查詢失敗/);assert.match(overlay.innerHTML,/>建立場次</)
+ }
+})
+
+const airRef={id:'3dc5f1bd-240c-453f-9d83-2c8fe60e1d19',site_id:1,survey_date:'2026-11-04',event_time:'09:30',station_id:'C0R880',station_name:'後壁湖',air_temperature_c:0,observed_at:'2026-11-04T09:00:00+08:00',fetched_at:'2026-11-05T10:00:00+08:00'}
+test('automatic provenance survives submission and manual edits clear it',async()=>{
+ for(const manual of [false,true]){
+  const {node,calls}=await setup({temperature:async()=>({air_temperature_c:0,station_id:'C0R880',station_name:'後壁湖',reference:airRef})})
+  node('rd-create-site').value='1';node('rd-create-time').value='09:30';node('rd-create-site').handlers.change();await tick()
+  assert.equal(node('rd-create-air-temp').value,'0')
+  assert.match(node('rd-cwa-temp-hint').textContent,/氣象署自動帶入.*後壁湖.*觀測.*取得/)
+  if(manual){node('rd-create-air-temp').value='24';node('rd-create-air-temp').oninput()}
+  const form=node('rd-dialog-form');form.data={site_id:'1',survey_date:'2026-11-04',event_time:'09:30',depth_m:'5',methods:['line'],fish_size_mode:'split',air_temperature_c:manual?'24':'0',water_temp_c:'',latitude:'',longitude:''}
+  await form.onsubmit({preventDefault(){}})
+  const metadata=calls.find(c=>c.options?.method==='POST').options.body.entry_metadata
+  assert.equal(metadata.air_temperature_source,manual?'manual':'cwa_codis')
+  assert.equal(metadata.air_temperature_reference,manual?null:airRef)
+  assert.equal(metadata.air_temperature_c,manual?24:0)
  }
 })

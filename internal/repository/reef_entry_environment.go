@@ -45,7 +45,7 @@ func (r ReefDataRepository) AirEnvironment(ctx context.Context, site int, date, 
 		return out, nil
 	}
 	var raw []byte
-	err = r.db.QueryRow(ctx, `SELECT observations FROM cwa_air_daily_cache WHERE station_id=$1 AND observed_date=$2::date AND fetched_at>clock_timestamp()-interval '1 hour'`, *out.StationID, date).Scan(&raw)
+	err = r.db.QueryRow(ctx, `SELECT observations,fetched_at FROM cwa_air_daily_cache WHERE station_id=$1 AND observed_date=$2::date AND fetched_at>clock_timestamp()-interval '1 hour'`, *out.StationID, date).Scan(&raw, &out.FetchedAt)
 	if err == pgx.ErrNoRows {
 		rows, e := service.FetchCWAAir(ctx, nil, *out.StationID, *stationType, date)
 		if e != nil {
@@ -55,7 +55,7 @@ func (r ReefDataRepository) AirEnvironment(ctx context.Context, site int, date, 
 		if e != nil {
 			return out, e
 		}
-		if _, e = r.db.Exec(ctx, `INSERT INTO cwa_air_daily_cache(station_id,observed_date,observations) VALUES($1,$2,$3) ON CONFLICT(station_id,observed_date) DO UPDATE SET observations=EXCLUDED.observations,fetched_at=clock_timestamp()`, *out.StationID, date, raw); e != nil {
+		if e = r.db.QueryRow(ctx, `INSERT INTO cwa_air_daily_cache(station_id,observed_date,observations) VALUES($1,$2,$3) ON CONFLICT(station_id,observed_date) DO UPDATE SET observations=EXCLUDED.observations,fetched_at=clock_timestamp() RETURNING fetched_at`, *out.StationID, date, raw).Scan(&out.FetchedAt); e != nil {
 			return out, e
 		}
 	} else if err != nil {
@@ -81,6 +81,17 @@ func (r ReefDataRepository) AirEnvironment(ctx context.Context, site int, date, 
 		out.Message = "當日開始時間前後一小時內沒有可用氣溫，請手動填寫。"
 	} else {
 		out.Message = "已取得開始時間附近的氣象署氣溫；手動填寫值優先。"
+		var reference []byte
+		err = r.db.QueryRow(ctx, `INSERT INTO reef_air_reference(site_id,survey_date,event_time,station_id,station_name,air_temperature_c,observed_at,fetched_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+ ON CONFLICT(site_id,survey_date,event_time,station_id,station_name,air_temperature_c,observed_at,fetched_at) DO UPDATE SET site_id=EXCLUDED.site_id
+ RETURNING to_jsonb(reef_air_reference.*)`, site, date, tm, out.StationID, out.StationName, out.AirTempC, out.ObservedAt, out.FetchedAt).Scan(&reference)
+		if err != nil {
+			return out, err
+		}
+		if err = json.Unmarshal(reference, &out.Reference); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
 }

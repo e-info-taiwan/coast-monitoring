@@ -1,4 +1,5 @@
-// Run before the admin module or legacy redirects. This is a UI device policy;
+// Shared by admin and volunteer entry pages; run before startup or redirects.
+// This is a UI device policy;
 // API authentication and staff permissions remain enforced by the backend.
 (() => {
   const ua = navigator.userAgent || ""

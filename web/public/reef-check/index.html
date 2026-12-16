@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#098381">
   <title>珊瑚礁體檢｜志工記錄站</title>
+  <script src="/admin/device-access.js"></script>
   <link rel="stylesheet" href="/public/reef-check/styles.css">
   <link rel="stylesheet" href="/public/reef-check/theme.css">
 </head>
@@ -29,7 +30,13 @@
   <div class="app-shell"><aside class="workflow" id="workflow" aria-label="填寫流程"></aside><main id="main" tabindex="-1"></main></div>
   <div id="toast" role="status" class="toast" hidden></div>
   <dialog id="modal"><div id="modal-content"></div></dialog>
-  <script src="/public/reef-check/catalog.js"></script>
-  <script src="/public/reef-check/app.js"></script>
+  <script type="module">
+    // Share the admin device policy; blocked phones must not start the form,
+    // access local drafts, register input handlers or send API requests.
+    if (!window.adminDeviceBlocked) {
+      await import("/public/reef-check/catalog.js");
+      await import("/public/reef-check/app.js");
+    }
+  </script>
 </body>
 </html>

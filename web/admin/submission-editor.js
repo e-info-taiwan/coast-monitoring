@@ -1,6 +1,7 @@
+import {airSourceText} from "../public/reef-check/air-temperature.mjs"
 import {substrateDisplay} from "./substrate-display.mjs"
 const esc = value => String(value ?? "").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const immutable = new Set(['format','site_name_zh','site_name_en__lookup','site_id','survey_date','method','segment','position_m','substrate_layer','taxon_group','taxon_name_en__lookup','taxon_size_class__lookup','impact_group','impact_name_en__lookup','impact_value_type','substrate_code','is_bleached','source_unit','raw_input_code','bleaching_mode'])
+const immutable = new Set(['air_temperature_source','air_temperature_reference','format','site_name_zh','site_name_en__lookup','site_id','survey_date','method','segment','position_m','substrate_layer','taxon_group','taxon_name_en__lookup','taxon_size_class__lookup','impact_group','impact_name_en__lookup','impact_value_type','substrate_code','is_bleached','source_unit','raw_input_code','bleaching_mode'])
 const choices={health_status:[['','未核對'],['bleached','白化'],['not_bleached','無白化']],record_status:[['recorded','已記錄'],['not_recorded','未記錄（NA）']],fish_size_mode:[['','未指定'],['split','依體長分組'],['combined','合併體長']],fish_length_mode:[['','未指定'],['split','依體長分組'],['combined','合併體長']],coral_morphology:[['','未指定'],['general','不分類型態'],['classified','分類型態']]}
 export function renderSubmissionEditor(host,review,source,pathLabel,apiFetch,onSaved){
  const fields=review.fields.filter(f=>f.choices.some(c=>c.submission_id===source.id))
@@ -14,7 +15,8 @@ export function renderSubmissionEditor(host,review,source,pathLabel,apiFetch,onS
   if(options)return `<select data-field="${i}">${options.map(([v,label])=>`<option value="${v}" ${String(value??'')===v?'selected':''}>${label}</option>`).join('')}</select>`
   return `<input data-field="${i}" type="${numeric(f)?'number':'text'}" ${numeric(f)?'step="any"':''} value="${esc(Array.isArray(value)?value.join('、'):value)}" ${value===null?'placeholder="未記錄"':''}>`
  }
- host.innerHTML=`<h3>修改草稿 #${esc(source.id)}</h3><p>修改只保存在草稿。未核對場次須完成兩位不同工作人員核對後發布；已核對場次保留核對紀錄，重新發布才會更新公開資料。</p><form data-submission-editor><div class="submission-edit-fields">${editable.map((f,i)=>`<label class="field"><span>${esc(pathLabel(f.path))}</span>${input(f,i)}</label>`).join('')}</div><p role="alert" data-editor-error hidden></p><button type="submit" class="primary-button">儲存草稿</button><button type="button" data-editor-cancel class="ghost-button">取消</button></form>`
+ const payload=typeof source.payload==="string"?JSON.parse(source.payload):source.payload
+ host.innerHTML=`<p class="meta-line">${esc(airSourceText(payload?.entry_metadata))}；修改氣溫後會標記為手動填寫。</p><h3>修改草稿 #${esc(source.id)}</h3><p>修改只保存在草稿。未核對場次須完成兩位不同工作人員核對後發布；已核對場次保留核對紀錄，重新發布才會更新公開資料。</p><form data-submission-editor><div class="submission-edit-fields">${editable.map((f,i)=>`<label class="field"><span>${esc(pathLabel(f.path))}</span>${input(f,i)}</label>`).join('')}</div><p role="alert" data-editor-error hidden></p><button type="submit" class="primary-button">儲存草稿</button><button type="button" data-editor-cancel class="ghost-button">取消</button></form>`
  host.querySelector('[data-editor-cancel]').onclick=()=>{host.innerHTML=''}
  const form=host.querySelector('form');form.onsubmit=async event=>{event.preventDefault();const resolutions={};const error=host.querySelector('[data-editor-error]');error.hidden=true
   const assign=(path,value)=>{if(fields.some(f=>f.path===path))resolutions[path]=value}

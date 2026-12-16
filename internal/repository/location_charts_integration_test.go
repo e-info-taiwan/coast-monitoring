@@ -132,6 +132,69 @@ func TestLocationChartContract(t *testing.T) {
 	if row("live_coral_history", "live_coral", "loc-early").Time != nil || row("live_coral_history", "live_coral", "loc-late").Time == nil || *row("live_coral_history", "live_coral", "loc-late").Time != "14:30" {
 		t.Fatal("event time identity lost")
 	}
+	// The PRD year range must not intersect an implicit latest-year filter.
+	// Keep each event separate, including two observations on the same day.
+	for _, tc := range []struct {
+		name, query     string
+		legacyYear      int
+		annual, history []string
+		responseYear    int
+	}{
+		{"single year", "from_year=2024&to_year=2024", 0, []string{"loc-early", "loc-late"}, []string{"loc-early", "loc-late"}, 2024},
+		{"multiple years", "from_year=2024&to_year=2025", 0, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, 0},
+		{"upper bound only", "to_year=2024", 0, []string{"loc-early", "loc-late"}, []string{"loc-early", "loc-late"}, 0},
+		{"lower bound only", "from_year=2024", 0, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, 0},
+		{"explicit full range", "from_year=1900&to_year=2100", 0, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, 0},
+		{"no published data", "from_year=2026&to_year=2026", 0, nil, nil, 2026},
+		{"date intersection", "from_year=2024&to_year=2024&survey_date=2025-06-01", 0, nil, nil, 2024},
+		{"explicit old date", "survey_date=2024-04-13", 0, []string{"loc-early", "loc-late"}, []string{"loc-early", "loc-late"}, 0},
+		{"event collection", "event_ids=loc-early,loc-new", 0, []string{"loc-early", "loc-new"}, []string{"loc-early", "loc-new"}, 0},
+		{"legacy year", "", 2024, []string{"loc-early", "loc-late"}, []string{"loc-early", "loc-late", "loc-new", "loc-west"}, 2024},
+		{"legacy year intersection", "from_year=2024&to_year=2024", 2025, nil, []string{"loc-early", "loc-late"}, 2025},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, err := url.ParseQuery(tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter, err := service.ParsePublicReefFilter(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := repo.LocationSeries(ctx, loc, filter, tc.legacyYear, []string{"substrate_cover", "live_coral_history"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			actualYear := 0
+			if result.Year != nil {
+				actualYear = *result.Year
+			}
+			if actualYear != tc.responseYear {
+				t.Fatalf("response year = %d, want %d (0 means no single year)", actualYear, tc.responseYear)
+			}
+			if len(result.Charts) != 2 {
+				t.Fatalf("charts: %d", len(result.Charts))
+			}
+			for i, expected := range [][]string{tc.annual, tc.history} {
+				counts := map[string]int{}
+				for _, row := range result.Charts[i].Series {
+					counts[row.EventID]++
+				}
+				if len(counts) != len(expected) {
+					t.Fatalf("%s events = %v, want %v", result.Charts[i].Key, counts, expected)
+				}
+				perEvent := 1
+				if i == 0 {
+					perEvent = 10
+				}
+				for _, event := range expected {
+					if counts[event] != perEvent {
+						t.Fatalf("%s %s: %d rows, want %d", result.Charts[i].Key, event, counts[event], perEvent)
+					}
+				}
+			}
+		})
+	}
 	// Missing size members must invalidate the combined segment, never count it as zero.
 	exec(`UPDATE belt_observation SET count=NULL,record_status='not_recorded' WHERE transect_id=$1 AND segment=1 AND taxon_id=(SELECT id FROM taxon WHERE name_en='Giant clam' AND size_class='<10 cm')`, invert)
 	out = get(2025)
