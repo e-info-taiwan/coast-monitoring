@@ -30,3 +30,32 @@ assert.ok(f.run('substrateHandboard("raw",true)').includes('data-action="toggle-
 f.run('state.methods=["line","fish","invert"];sheet="line";state.linePhase="complete";');
 assert.ok(f.run('boardAdvanceButton()').includes('下一步：魚類'));
 console.log('PASS: backup round trip, collision preservation, invalid imports, unlimited drafts, final-review read only, explicit next-board labels.');
+
+// Review findings: old backups, malformed collections and returning to bleaching.
+f.run('state=fresh();state.methods=["line"];state.line["0"]="10";state.line["0.5"]="9a";state.line["1"]="NA";');
+assert.equal(f.run('parseLocalBackup(JSON.stringify(payload(true)))[0].line["0"]'),'10');
+assert.equal(f.run('parseLocalBackup(JSON.stringify(payload(true)))[0].line["0.5"]'),'9a');
+assert.equal(f.run('parseLocalBackup(JSON.stringify(payload(true)))[0].line["1"]'),'NA');
+f.run('var oldState=structuredClone(state);delete oldState.meta.visibilityMin;delete oldState.meta.visibilityMax;oldState.meta.visibility="12.5";');
+assert.equal(f.run('parseLocalBackup(JSON.stringify({format:"reefcheck-web-v4",draft_state:oldState}))[0].meta.visibilityMin'),'12.5');
+assert.throws(()=>f.run('parseLocalBackup(JSON.stringify(payload(false)))'));
+for(const bad of ['custom:{fish:[],invert:[],rare:null}','rareDetails:null','recorders:null','meta:{site:"A",date:"2026-12-17",time:7}','line:{"0":{bad:true}}'])assert.throws(()=>f.run(`parseLocalBackup(JSON.stringify(localBackup([{...fresh(),${bad}}])))`));
+f.run('state.line["0"]="1";state.healthStatus["0"]="bleached";state.linePhase="complete";step=2;');
+f.click('line-return-phase',{phase:'bleaching'});
+assert.equal(f.run('state.linePhase'),'bleaching');
+assert.equal(f.run('state.healthStatus["0"]'),'bleached');
+f.run('state.dbSave={saved_at:"2026-12-17T00:00:00Z",receipt_id:"LOCAL"};');
+assert.ok(f.run('completeView()').includes('data-action="export-draft"'));
+assert.ok(!f.run('completeView()').includes('data-action="export"'));
+async function deletedDraftCanBeRestoredAndSaved(){
+ const d=form(false);
+ d.run(`var disk='[]';localStorage.getItem=()=>disk;localStorage.setItem=(k,v)=>{disk=v};$('#modal').showModal=()=>{};$('#modal').close=()=>{};state=fresh();state.methods=['line'];state.line['0']='10';persist(false);var savedID=state.id,backup=JSON.stringify(localBackup([state]));deleteLocalRecord(savedID);`);
+ await d.run(`restoreLocalBackup({files:[{text:async()=>backup}],value:'file'})`);
+ d.click('resume',{id:d.run('savedID')});
+ d.run(`state.line['0']='6';persist();`);
+ assert.equal(d.run(`removedLocalIDs.has(savedID)`),false);
+ assert.equal(d.run(`JSON.parse(disk).find(r=>r.id===savedID).line['0']`),'6');
+ assert.equal(d.run(`readRecords().find(r=>r.id===savedID).line['0']`),'6');
+ console.log('PASS: peer-review fixes for delete/restore persistence, old draft_state backups, completed-page backups, collection validation and return-to-bleaching.');
+}
+deletedDraftCanBeRestoredAndSaved().catch(error=>{console.error(error);process.exitCode=1});

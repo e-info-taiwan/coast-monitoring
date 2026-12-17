@@ -526,7 +526,7 @@ function completeView(){
   if(storageFailed)return intro(4,'草稿未能儲存')+`<section class="panel success-panel"><p role="alert">資料仍在目前畫面。請先下載備份，不要關閉頁面。</p><div class="actions">${button('重新儲存','complete','','primary')}${button('下載備份','export-draft')}${button('返回檢查','step','data-step="3"')}</div></section>`;
   const receipt=state.dbSave||state.simulatedSave,isDB=Boolean(state.dbSave);
   return intro(4,isDB?'已送出，待自然環資工作人員確認':'本機紀錄')+
-    `<section class="panel success-panel"><div class="success-icon" aria-hidden="true">✓</div><dl class="save-receipt"><div><dt>樣點</dt><dd>${esc(siteName())}</dd></div><div><dt>日期／開始時間</dt><dd>${esc(state.meta.date)} · ${esc(state.meta.time)}</dd></div><div><dt>深度／探查</dt><dd>${esc(state.meta.depth)} m · ${methodList().map(k=>C.methods[k].short).join('、')}</dd></div>${isDB?`<div><dt>儲存時間</dt><dd>${esc(new Date(receipt.saved_at).toLocaleString('zh-TW',{hour12:false}))}</dd></div><div><dt>回執編號</dt><dd>${esc(receipt.receipt_id)}</dd></div>${receipt.id?`<div><dt>場次編號</dt><dd>${esc(receipt.id)}</dd></div>`:''}`:''}</dl>${isDB?`<p>恭喜完成 ${esc(state.meta.date.slice(0,4))}年度 ${esc(siteName())}珊瑚礁體檢！</p>`:''}${unknownCount()?`<div class="callout warning"><p>${unknownCount()} 格 NA 與原因已保留，待窗口確認。</p></div>`:''}<div class="actions">${button('查看紀錄','view-saved')}${button('下載備份','export','','quiet')}</div></section><div class="actions"><span></span>${button('下一支氣瓶 →','new-same','','primary')}</div>`;
+    `<section class="panel success-panel"><div class="success-icon" aria-hidden="true">✓</div><dl class="save-receipt"><div><dt>樣點</dt><dd>${esc(siteName())}</dd></div><div><dt>日期／開始時間</dt><dd>${esc(state.meta.date)} · ${esc(state.meta.time)}</dd></div><div><dt>深度／探查</dt><dd>${esc(state.meta.depth)} m · ${methodList().map(k=>C.methods[k].short).join('、')}</dd></div>${isDB?`<div><dt>儲存時間</dt><dd>${esc(new Date(receipt.saved_at).toLocaleString('zh-TW',{hour12:false}))}</dd></div><div><dt>回執編號</dt><dd>${esc(receipt.receipt_id)}</dd></div>${receipt.id?`<div><dt>場次編號</dt><dd>${esc(receipt.id)}</dd></div>`:''}`:''}</dl>${isDB?`<p>恭喜完成 ${esc(state.meta.date.slice(0,4))}年度 ${esc(siteName())}珊瑚礁體檢！</p>`:''}${unknownCount()?`<div class="callout warning"><p>${unknownCount()} 格 NA 與原因已保留，待窗口確認。</p></div>`:''}<div class="actions">${button('查看紀錄','view-saved')}${button('下載備份','export-draft','','quiet')}</div></section><div class="actions"><span></span>${button('下一支氣瓶 →','new-same','','primary')}</div>`;
 }
 function payload(draft=false){
   const event=eventKey(),id=eventId(),m=state.meta;
@@ -639,14 +639,23 @@ function saveJsonFile(data,name){const blob=new Blob([JSON.stringify(data,null,2
 function localBackup(rows){return {format:'reefcheck-local-backup-v1',exported_at:new Date().toISOString(),records:rows};}
 function download(draft){saveJsonFile(draft?localBackup([state]):payload(false),`${(eventId()||'reefcheck').replace(/[^\w.\-]/g,'_')}-${draft?'draft':'record'}.json`);}
 function parseLocalBackup(text){
-  const data=JSON.parse(text,(key,value)=>{if(['__proto__','prototype','constructor'].includes(key))throw Error('備份包含不支援的欄位。');return value;});
+  let data=JSON.parse(text,(key,value)=>{if(['__proto__','prototype','constructor'].includes(key))throw Error('備份包含不支援的欄位。');return value;});
+  if(data?.format==='reefcheck-web-v4'){
+    if(!data.draft_state)throw Error('此檔是觀測資料匯出，未包含可還原的草稿資訊。請使用草稿備份檔。');
+    data={format:'reefcheck-local-backup-v1',records:[data.draft_state]};
+  }
   if(data?.format!=='reefcheck-local-backup-v1'||!Array.isArray(data.records))throw Error('請選擇從「本機草稿與紀錄」下載的草稿備份 JSON。');
   const object=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
   return data.records.map(record=>{
     if(!object(record)||typeof record.id!=='string'||!record.id||!Array.isArray(record.methods)||record.methods.some(k=>!['line','fish','invert'].includes(k))||!object(record.meta)||!object(record.line)||!object(record.custom))throw Error('草稿資料不完整，未載入任何紀錄。');
-    for(const k of ['fish','invert','rare'])if(record.custom[k]&&(!Array.isArray(record.custom[k])||record.custom[k].some(row=>!object(row)||['id','name','zh'].some(field=>typeof row[field]!=='string'))))throw Error('草稿自訂資料格式錯誤。');
-    const base=fresh(),restored={...base,...record,meta:{...base.meta,...record.meta},recorders:{...base.recorders,...record.recorders},custom:{...base.custom,...record.custom}};
-    for(const k of ['line','down','healthStatus','fish','invert','rare','impact'])if(!object(restored[k]))throw Error('草稿記錄板資料格式錯誤。');
+    for(const k of ['fish','invert','rare'])if(record.custom[k]!==undefined&&(!Array.isArray(record.custom[k])||record.custom[k].some(row=>!object(row)||['id','name','zh'].some(field=>typeof row[field]!=='string'))))throw Error('草稿自訂資料格式錯誤。');
+    for(const k of ['recorders','rareDetails','notApplicable','bleach'])if(record[k]!==undefined&&!object(record[k]))throw Error('草稿集合欄位格式錯誤。');
+    const meta={...record.meta};
+    if(meta.visibility!==undefined){if(meta.visibilityMin===undefined)meta.visibilityMin=meta.visibility;if(meta.visibilityMax===undefined)meta.visibilityMax=meta.visibility;}
+    const base=fresh(),restored={...base,...record,meta:{...base.meta,...meta},recorders:{...base.recorders,...record.recorders},custom:{...base.custom,...record.custom}};
+    for(const k of ['line','down','healthStatus','fish','invert','rare','impact'])if(!object(restored[k])||Object.values(restored[k]).some(value=>value!==null&&!['string','number','boolean'].includes(typeof value)))throw Error('草稿記錄板資料格式錯誤。');
+    for(const details of Object.values(restored.rareDetails))if(!object(details)||['size','notes'].some(k=>details[k]!==undefined&&typeof details[k]!=='string'))throw Error('草稿罕見生物資料格式錯誤。');
+    for(const rows of Object.values(restored.notApplicable))if(!Array.isArray(rows)||rows.some(id=>typeof id!=='string'))throw Error('草稿記錄板列資料格式錯誤。');
     if(Object.values(restored.meta).some(value=>value!==null&&!['string','number','boolean'].includes(typeof value)))throw Error('草稿樣點資訊格式錯誤。');
     for(const k of ['site','date','time'])if(typeof restored.meta[k]!=='string')throw Error('草稿樣點或時間格式錯誤。');
     if(!Number.isInteger(restored.step)||restored.step<0||restored.step>4)throw Error('草稿步驟格式錯誤。');
@@ -676,6 +685,7 @@ async function restoreLocalBackup(input){
     if(!Array.isArray(stored))throw Error('原有儲存空間格式異常，未覆寫。');
     const result=mergeLocalBackup(stored,incoming);
     localStorage.setItem(KEY,JSON.stringify(result.records));records=readRecords();
+    records.forEach(record=>removedLocalIDs.delete(record.id));
     openDrafts();toast(`已載入 ${result.added} 份紀錄${result.skipped?`，相同紀錄 ${result.skipped} 份未重複載入`:''}。請重新核對活動代碼及內容。`);
   }catch(error){const el=$('#draft-backup-error');if(el)el.textContent=`載入失敗：${error.message} 原有紀錄保留。`;}
   input.value='';
@@ -776,7 +786,7 @@ document.addEventListener('click',e=>{
     state.linePhase=el.dataset.phase;sheet='line';if(!state.methods.includes('line'))state.methods.push('line');
     if(state.linePhase==='complete'){reviewGroup=linePage;go(3);}else{step=2;persist(false);render();}
   }
-  else if(a==='line-return-phase'){if(!['entry','number-review'].includes(el.dataset.phase))return;state.linePhase=el.dataset.phase;persist();render();}
+  else if(a==='line-return-phase'){if(step!==2||!['entry','number-review','bleaching'].includes(el.dataset.phase))return;state.linePhase=el.dataset.phase;if(state.linePhase==='bleaching')linePage=bleachingGroupIndexes()[0]||0;persist();render();}
   else if(a==='locate-line-group'){const index=Number(el.dataset.group);if(!Number.isInteger(index)||!pointGroups[index])return;linePage=index;render();}
   else if(a==='home'||a==='step')go(a==='home'?0:Number(el.dataset.step));
   else if(a==='duplicate-independent'){state.independentEventKey=eventKey();$('#modal').close();go(Number(el.dataset.next)||2);}
