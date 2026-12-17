@@ -59,3 +59,17 @@ async function deletedDraftCanBeRestoredAndSaved(){
  console.log('PASS: peer-review fixes for delete/restore persistence, old draft_state backups, completed-page backups, collection validation and return-to-bleaching.');
 }
 deletedDraftCanBeRestoredAndSaved().catch(error=>{console.error(error);process.exitCode=1});
+
+// Presentation changes must never rewrite dates, taxonomy keys or draft values.
+const wording=form(false);
+wording.run(`state=fresh();state.methods=['fish','invert'];state.meta.site=C.sites[0][2];state.meta.date='2027-01-02';state.fishLengthMode='combined';state.dbSave={saved_at:'2027-01-02T01:00:00Z',receipt_id:'WORDING'};var parrot=fishRows().find(r=>r.name==='Parrotfish');state.fish[parrot.id+':1']='3';var beforeWording=JSON.stringify(state);`);
+assert.equal(wording.run("displayDate('2027/1/2 09:00')"),'2027.01.02 09:00');
+assert.equal(wording.run("displaySize('>20cm')"),'≥20cm');
+assert.ok(wording.run('beltBoard("fish")').includes('≥20cm'));
+assert.ok(wording.run('beltBoard("invert")').includes('清潔蝦'));
+assert.ok(wording.run('completeView()').includes('2027年度'));
+assert.ok(wording.run('completeView()').includes('<br>恭喜完成'));
+assert.equal(wording.run('payload(true).event.survey_date'),'2027-01-02');
+assert.equal(wording.run('parrot.size'),'>20cm');
+assert.equal(wording.run('JSON.stringify(state)'),wording.run('beforeWording'));
+console.log('PASS: wording presentation preserves source dates, taxonomy classes and stored values; receipt uses actual survey year.');

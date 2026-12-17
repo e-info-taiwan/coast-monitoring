@@ -3,16 +3,16 @@
 window.REEF = {
   substrates: [['HC','硬珊瑚','1'],['SC','軟珊瑚','2'],['RKC','新死珊瑚','3'],['NIA','藻類','4'],['SP','海綿','5'],['RC','岩石','6'],['RB','碎石','7'],['SD','沙','8'],['SI','泥沙','9'],['OT','其他','0'],['HC-a','硬珊瑚 a 型','a'],['HC-b','硬珊瑚 b 型','b'],['HC-c','硬珊瑚 c 型','c']],
   methods: {
-    line: {name:'底質探查',short:'底質',en:'LINE TRANSECT',description:'沿測線每 0.5 m 記一點，對照四段底質手板。',caption:'四段 × 40 點 · 含泥下底質'},
-    fish: {name:'魚類探查',short:'魚類',en:'BELT · FISH',description:'依魚種與體長級距，填入四段觀察到的數量。',caption:'魚種 × 四段 · 自動計算合計'},
-    invert: {name:'無脊椎動物探查',short:'無脊椎',en:'BELT · INVERTEBRATES',description:'依類群填入數量，再記錄罕見生物與環境衝擊。',caption:'類群 × 四段 · 含罕見生物與衝擊'}
+    line: {name:'底質調查',short:'底質',en:'LINE TRANSECT',description:'沿測線每 0.5 m 記一點，對照四個子樣區底質記錄板。',caption:'四個子樣區 × 40 點 · 包含泥下底質'},
+    fish: {name:'魚類調查',short:'魚類',en:'BELT · FISH',description:'依魚種與體長級距，填入四個子樣區觀察到的數量。',caption:'魚種 × 四個子樣區 · 自動計算合計'},
+    invert: {name:'無脊椎動物調查',short:'無脊椎',en:'BELT · INVERTEBRATES',description:'依類群填入數量，再記錄罕見生物與環境衝擊。',caption:'類群 × 四個子樣區 · 包含罕見生物與衝擊'}
   },
   fish: [
     ['Butterflyfish','蝴蝶魚',''],['Haemulidae','石鱸',''],['Snapper','笛鯛',''],['Barramundi cod','老鼠斑',''],['Humphead wrasse','蘇眉',''],['Bumphead parrotfish','龍頭鸚哥',''],['Parrotfish','鸚哥魚','>20cm'],['Moray eel','裸胸鯙',''],
     ['Grouper','石斑魚','<30cm'],['Grouper','石斑魚','30-40 cm'],['Grouper','石斑魚','40-50 cm'],['Grouper','石斑魚','50-60 cm'],['Grouper','石斑魚','>60 cm'],['Grouper','石斑魚（不分體長）','']
   ],
   invert: [
-    ['Banded coral shrimp','櫻花蝦',''],['Diadema','魔鬼海膽',''],['Pencil urchin','鉛筆海膽',''],['Collector urchin','馬糞海膽',''],['Sea cucumber','海參',''],['Crown-of-thorns','棘冠海星',''],['Triton','大法螺',''],['Lobster','龍蝦',''],
+    ['Banded coral shrimp','清潔蝦',''],['Diadema','魔鬼海膽',''],['Pencil urchin','鉛筆海膽',''],['Collector urchin','馬糞海膽',''],['Sea cucumber','海參',''],['Crown-of-thorns','棘冠海星',''],['Triton','大法螺',''],['Lobster','龍蝦',''],
     ['Giant clam','硨磲貝','<10 cm'],['Giant clam','硨磲貝','10-20 cm'],['Giant clam','硨磲貝','20-30 cm'],['Giant clam','硨磲貝','30-40 cm'],['Giant clam','硨磲貝','40-50 cm'],['Giant clam','硨磲貝','>50 cm']
   ],
   rare: [['Sharks','鯊魚',''],['Turtles','海龜',''],['Mantas','魟','']],
