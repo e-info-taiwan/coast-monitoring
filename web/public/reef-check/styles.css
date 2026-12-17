@@ -89,8 +89,8 @@
 .raw-review-board .raw-position{background:#f0f7f6;color:#52716e;font-size:13px;font-weight:400}
 .raw-review-board .segment-start,.raw-review-board thead tr:first-child th{border-left:3px solid #365f5b}
 .raw-review-board tbody th:nth-child(4n+3),.raw-review-board thead tr:last-child th:nth-child(4n+3){border-left:2px solid #557e79}
-.raw-review-board thead tr:nth-child(2) th{border-left:2px solid #557e79}
-.raw-review-board thead tr:nth-child(2) th:nth-child(2n+1),.raw-review-board thead tr:last-child th:nth-child(4n+1){border-left:3px solid #365f5b}
+
+.raw-review-board thead tr:last-child th:nth-child(4n+1){border-left:3px solid #365f5b}
 .raw-review-board thead tr:last-child th{border-bottom:3px solid #365f5b}
 .raw-review-board button{display:block;width:100%;min-height:46px;border:0;background:transparent;padding:4px 2px;color:var(--teal);font:600 20px/1.3 ui-monospace,monospace;overflow-wrap:anywhere}
 .raw-review-board button:hover,.raw-review-board button:focus-visible{background:#fff0df;outline:2px solid var(--orange);outline-offset:-2px}
@@ -147,3 +147,10 @@
 #review-issues{scroll-margin-top:100px}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:580px){.table-scroll.belt-scroll{margin:0 10px 16px}.review-submit-actions>.right{width:100%;display:grid;grid-template-columns:1fr}.review-submit-actions .right .button{width:100%;min-height:48px}}
+
+/* Full-board confirmation: distances align left, whitening stays read only. */
+.raw-review-board .raw-position{text-align:left;padding-inline:6px}
+.bleach-readonly{display:block;font:600 12px/1.4 sans-serif;color:var(--muted)}
+.bleach-readonly.active{color:var(--teal)}
+.draft-item small{display:block}
+.draft-actions{flex-wrap:wrap}
