@@ -1,6 +1,7 @@
 import { openLocationWorkspace } from "./location-workspace.js"
 import { openSiteWorkspace } from "./site-workspace.js"
 import { createReefData } from "./reef-data.js"
+import { createActivityAttendance } from "./activity-attendance.js"
 import { createPublicContent, kindMeta, PUBLIC_CONTENT_KINDS, PUBLIC_CONTENT_PREFIX } from "./public-content.js"
 
 const API_BASE = `${window.location.origin}/api`
@@ -47,6 +48,7 @@ const demoClearButton = $("#demo-clear")
 const OVERVIEW_KEY = "overview"
 const ENTRY_KEY = "observation"
 const REEF_DATA_KEY = "reef_data"
+const ATTENDANCE_KEY = "activity_attendance"
 
 const resourceConfigs = {
   users: {
@@ -482,13 +484,14 @@ const publicContent = createPublicContent({
     close: () => closeDrawer({ force: true }),
   },
 })
+const activityAttendance = createActivityAttendance({apiFetch, notify:showAlert})
 
 function isPublicContentKey(key) {
   return typeof key === "string" && key.startsWith(PUBLIC_CONTENT_PREFIX) && Boolean(kindMeta(key.slice(PUBLIC_CONTENT_PREFIX.length)))
 }
 
 function isKnownKey(key) {
-  return Boolean(resourceConfigs[key]) || key === OVERVIEW_KEY || key === REEF_DATA_KEY || isPublicContentKey(key)
+  return Boolean(resourceConfigs[key]) || key === OVERVIEW_KEY || key === REEF_DATA_KEY || key === ATTENDANCE_KEY || isPublicContentKey(key)
 }
 
 function keyFromHash() {
@@ -912,6 +915,7 @@ function renderSidebar() {
       items: [
         ...(isAdmin() ? [{ key: REEF_DATA_KEY, title: "Reef Check 調查管理", count: reefData.count }] : []),
         { key: "divers", title: "潛水員名冊 (Divers)", count: state.records.divers?.length ?? 0 },
+        ...(isAdmin() ? [{key:ATTENDANCE_KEY,title:"活動出席",count:null}] : []),
         { key: "reef_locations", title: "地點與圖表", count: state.records.reef_locations?.length ?? 0 },
         { key: "sites", title: "調查樣點 (Sites)", count: state.records.sites?.length ?? 0 },
       ],
@@ -969,6 +973,7 @@ function renderSidebar() {
       if (state.drawerMode && !closeDrawer({ rerender: false })) return
       if (state.activeKey === REEF_DATA_KEY && !reefData.leave()) return
       if (isPublicContentKey(state.activeKey)) publicContent.leave()
+      if (state.activeKey === ATTENDANCE_KEY) activityAttendance.leave()
       state.activeKey = key
       state.draft = null
       syncHash(key)
@@ -1560,6 +1565,14 @@ async function handleObservationSubmit(event) {
 }
 
 function renderResource(resourceKey) {
+  if (resourceKey === ATTENDANCE_KEY) {
+    sectionEyebrow.textContent="REEF CHECK"
+    sectionTitle.textContent="活動出席"
+    sectionDescription.textContent="獨立記錄活動出席、核對歷史來源並保留待確認資料。"
+    if(mobileSectionTitle)mobileSectionTitle.textContent="活動出席"
+    activityAttendance.render(resourcePanel)
+    return
+  }
  if(resourceKey===`${PUBLIC_CONTENT_PREFIX}event`){state.activeKey=REEF_DATA_KEY;syncHash(REEF_DATA_KEY);resourceKey=REEF_DATA_KEY}
   if (isPublicContentKey(resourceKey)) {
     const meta = kindMeta(resourceKey.slice(PUBLIC_CONTENT_PREFIX.length))
@@ -1828,6 +1841,7 @@ async function signOut() {
   if (!reefData.leave()) return
   if (state.drawerMode && !closeDrawer({ rerender: false })) return
   reefData.reset()
+  activityAttendance.reset()
   publicContent.reset()
   try {
     await apiFetch("/auth/logout", { method: "POST" })

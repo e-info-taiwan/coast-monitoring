@@ -103,6 +103,11 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Delete("/reef-check-data/participants/{id}", deps.AdminHandlers.RemoveReefDataParticipant)
 
 		r.Get("/divers", deps.AdminHandlers.ListDivers)
+		r.Get("/activity-attendance", deps.AdminHandlers.ActivityAttendance)
+		r.Post("/activity-attendance", deps.AdminHandlers.ActivityAttendance)
+		r.Post("/activity-attendance/{action:preview|import|reconcile}", deps.AdminHandlers.ActivityAttendance)
+		r.Patch("/activity-attendance/{action:review}/{id}", deps.AdminHandlers.ActivityAttendance)
+		r.Patch("/activity-attendance/{id}", deps.AdminHandlers.ActivityAttendance)
 		r.Post("/divers", deps.AdminHandlers.CreateDiver)
 		r.Patch("/divers/{id}", deps.AdminHandlers.UpdateDiver)
 		r.Delete("/divers/{id}", deps.AdminHandlers.DeleteDiver)
