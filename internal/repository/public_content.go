@@ -9,7 +9,7 @@ import (
 func (r ReefDataRepository) listContentRows(ctx context.Context, kind string, public bool) ([]service.PublicContent, error) {
 	rows, err := r.db.Query(ctx, `SELECT id,kind,publication_status,CASE WHEN kind='development' THEN
  (SELECT d.data||jsonb_build_object('timeline',COALESCE((SELECT jsonb_agg(t.data ORDER BY t.sort_order) FROM development_case_timeline t WHERE t.case_id=d.id),'[]'::jsonb),'media',COALESCE((SELECT jsonb_agg(m.data ORDER BY m.sort_order) FROM development_case_media m WHERE m.case_id=d.id),'[]'::jsonb)) FROM development_case d WHERE d.id=public_content.id)
- ELSE data END,updated_at::text,site_id FROM public_content WHERE ($1='' OR kind=$1) AND (NOT $2 OR publication_status='published') ORDER BY CASE WHEN kind='activity' THEN NULLIF(data->>'start_at','')::timestamptz END DESC NULLS LAST,
+ WHEN kind='annotation' THEN reef_annotation_scope(data,site_id) ELSE data END,updated_at::text,site_id FROM public_content WHERE ($1='' OR kind=$1) AND (NOT $2 OR publication_status='published') ORDER BY CASE WHEN kind='activity' THEN NULLIF(data->>'start_at','')::timestamptz END DESC NULLS LAST,
  CASE WHEN kind='activity' THEN id END DESC,
  COALESCE((data->>'sort_order')::int,0),CASE WHEN kind='article' THEN data->>'date' END DESC,id`, kind, public)
 	if err != nil {
@@ -62,11 +62,20 @@ func (r ReefDataRepository) saveContentRow(ctx context.Context, id int, c servic
 			return service.PublicContent{}, service.ErrInvalidReference
 		}
 	}
+	for _, location := range c.Data.LocationIDs {
+		var exists bool
+		if err = r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM reef_location WHERE id=$1)`, location).Scan(&exists); err != nil {
+			return service.PublicContent{}, err
+		}
+		if !exists {
+			return service.PublicContent{}, service.ErrInvalidReference
+		}
+	}
 	var result service.PublicContent
 	if id == 0 {
 		err = r.db.QueryRow(ctx, `WITH saved AS (INSERT INTO public_content(kind,site_id,data) VALUES($1,$2,$3::jsonb) RETURNING *), audit AS (INSERT INTO public_content_audit(content_id,actor_id,after_data) SELECT id,$4::uuid,to_jsonb(saved) FROM saved) SELECT id,kind,publication_status,data,updated_at::text,site_id FROM saved`, c.Kind, c.SiteID, raw, actor).Scan(&result.ID, &result.Kind, &result.Status, &result.Data, &result.UpdatedAt, &result.SiteID)
 	} else {
-		err = r.db.QueryRow(ctx, `WITH previous AS (SELECT * FROM public_content WHERE id=$1 AND updated_at::text=$2 FOR UPDATE),saved AS (UPDATE public_content a SET site_id=$3,data=$4::jsonb,publication_status=$5,updated_at=clock_timestamp() FROM previous p WHERE a.id=p.id AND a.kind=$6 RETURNING a.*),audit AS (INSERT INTO public_content_audit(content_id,actor_id,before_data,after_data) SELECT p.id,$7::uuid,to_jsonb(p),to_jsonb(saved) FROM previous p JOIN saved ON p.id=saved.id) SELECT id,kind,publication_status,data,updated_at::text,site_id FROM saved`, id, c.Version, c.SiteID, raw, c.Status, c.Kind, actor).Scan(&result.ID, &result.Kind, &result.Status, &result.Data, &result.UpdatedAt, &result.SiteID)
+		err = r.db.QueryRow(ctx, `WITH previous AS (SELECT * FROM public_content WHERE id=$1 AND updated_at::text=$2 FOR UPDATE),saved AS (UPDATE public_content a SET site_id=$3,data=CASE WHEN a.kind='settings' AND NOT ($4::jsonb ? 'fundraising_registration') AND p.data ? 'fundraising_registration' THEN $4::jsonb||jsonb_build_object('fundraising_registration',p.data->'fundraising_registration') ELSE $4::jsonb END,publication_status=$5,updated_at=clock_timestamp() FROM previous p WHERE a.id=p.id AND a.kind=$6 RETURNING a.*),audit AS (INSERT INTO public_content_audit(content_id,actor_id,before_data,after_data) SELECT p.id,$7::uuid,to_jsonb(p),to_jsonb(saved) FROM previous p JOIN saved ON p.id=saved.id) SELECT id,kind,publication_status,data,updated_at::text,site_id FROM saved`, id, c.Version, c.SiteID, raw, c.Status, c.Kind, actor).Scan(&result.ID, &result.Kind, &result.Status, &result.Data, &result.UpdatedAt, &result.SiteID)
 	}
 	if err != nil {
 		err = translateError(err)

@@ -9,7 +9,7 @@ import (
 func TestEffectiveChartsInheritPerFieldAndPreserveEmptySelection(t *testing.T) {
 	hidden := false
 	rows := EffectiveChartSettings(4, []ChartSetting{{ChartKey: "taxa_density", Status: "published", Visible: &hidden, TaxonIDs: []int{}}, {ChartKey: "substrate_depth", Status: "draft", Visible: &hidden}})
-	if len(rows) != 6 {
+	if len(rows) != len(ChartKeys) {
 		t.Fatal(rows)
 	}
 	for _, row := range rows {

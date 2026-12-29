@@ -1,4 +1,6 @@
-import { mountLocationCharts } from "./location-workspace.js"
+import {mountImportMatches} from "./site-import-review.js"
+import {siteDefaultsForm, readSiteDefaults} from "./site-defaults.js"
+import { mountLocationCharts, mountSiteCharts } from "./location-workspace.js"
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -49,7 +51,9 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
     field("region", "分區", site.region),
     field("county", "縣市", site.county),
     field("location", "鄉鎮區／位置", site.location),
-    select("reef_location_id", "上層地點（圖表顯示單位）", [[0,"尚未設定地點"], ...(locations || []).map(l => [l.id,l.name])], site.reef_location_id || 0),
+    `<fieldset class="pc-wide"><legend>所屬調查地點（可多選、可留空）</legend>${(locations||[]).map(l=>`<label><input type="checkbox" name="reef_location_ids" value="${l.id}" ${(site.reef_location_ids || [site.reef_location_id]).includes(l.id)?'checked':''}>${esc(l.name)}</label>`).join('')}</fieldset>`,
+    area("historical_aliases", "歷史英文名稱／別名（每行一個，僅供匯入配對）", (site.historical_aliases||[]).join("\n")),
+    select("is_approved", "核定公開樣點", [["true","已核定"],["false","歷史主檔／尚未核定"]], String(site.is_approved)),
     field("latitude", "緯度", site.latitude, "number"),
     field("longitude", "經度", site.longitude, "number"),
     select(
@@ -62,6 +66,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
       String(site.is_active),
     ),
     `<label class="form-field pc-wide">搜尋氣溫測站<input type="search" id="sw-station-search" placeholder="站名或站號"><select name="cwa_air_station_id" id="sw-station"><option value="${esc(site.cwa_air_station_id || "")}">${esc(site.cwa_air_station_name || site.cwa_air_station_id || "未設定")}</option></select></label><p class="pc-wide" id="sw-station-status" role="status">設定來源：${esc(({manual:"人工指定",imported:"匯入對照",unknown:"未記錄"})[site.cwa_air_station_source] || "未記錄")} ${esc(site.cwa_air_station_updated_at || "")}</p><button type="button" id="sw-sync">重新載入測站清單</button><p id="sw-sync-status" role="status"></p>`,
+  siteDefaultsForm(site.site_defaults),
   ].join("")
   const contentBody =
     select(
@@ -77,6 +82,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
     field("title", "標題") +
     area("summary", "說明") +
     field("date", "原文／事件日期（未知可空白）", "", "date") +
+    field("end_date", "事件結束日期", "", "date") + select("event_type", "事件類型", [["unconfirmed_bleaching","尚待確認白化"],["heat_bleaching","高溫白化"],["typhoon","颱風"],["cold","寒害"]], "unconfirmed_bleaching") +
     field("source_url", "事件查證來源", "", "url") +
     field("image_url", "圖片網址", "", "url") +
     select("publication_status", "發布狀態", statusOptions, "draft")
@@ -85,7 +91,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
     title: site.name_zh,
     subtitle: "各區獨立儲存；其他區的修改會保留。",
     guard: () => !dirty.size || window.confirm("此樣點仍有未儲存修改，確定離開？"),
-    html: `<div class="site-workspace"><section class="pc-form-section">${form("basic", "基本資料", basic)}</section><section class="pc-form-section"><h2>公開資訊與報告</h2>${form("content", "公開內容", contentBody)}<h3>調查報告</h3><p class="meta-line">僅關聯既有調查報告；新增或修改文章請至「文章連結」。隱藏與解除關聯只影響本站。</p><div id="sw-reports"></div><div class="pc-grid">${select("report_article", "關聯既有調查報告", [["", "請選擇"], ...articles.filter((a) => a.data.category === "observation_report").map((a) => [a.id, a.data.title])], "")}<button type="button" id="sw-add-report">關聯至本站</button></div><p id="sw-report-result" role="status"></p></section><section class="pc-form-section"><h2>圖表顯示</h2><div id="sw-location-charts"></div></section></div>`,
+    html: `<div class="site-workspace"><section class="pc-form-section">${form("basic", "基本資料", basic)}<details><summary>匯入樣點待對應</summary><div id="sw-import-matches"></div></details></section><section class="pc-form-section"><h2>公開資訊與報告</h2>${form("content", "公開內容", contentBody)}<h3>調查報告</h3><p class="meta-line">僅關聯既有調查報告；新增或修改文章請至「文章連結」。隱藏與解除關聯只影響本站。</p><div id="sw-reports"></div><div class="pc-grid">${select("report_article", "關聯既有調查報告", [["", "請選擇"], ...articles.filter((a) => a.data.category === "observation_report").map((a) => [a.id, a.data.title])], "")}<button type="button" id="sw-add-report">關聯至本站</button></div><p id="sw-report-result" role="status"></p></section><section class="pc-form-section"><h2>圖表顯示</h2><div id="sw-location-charts"></div></section></div>`,
     bind(body) {
       const mark = (f) => {
         const key = f.dataset.form
@@ -113,19 +119,24 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
           }
         }
       }
+      void mountImportMatches(body.querySelector("#sw-import-matches"),sites,apiFetch)
       const basicForm = body.querySelector('[data-form="basic"]')
       bindForm(basicForm, async (f) => {
-        const input = Object.fromEntries(f)
+        const input = Object.fromEntries([...f].filter(([key])=>!key.startsWith("defaults.")))
+        input.site_defaults=readSiteDefaults(f)
         delete input["undefined"]
-        for (const key of ["latitude", "longitude", "reef_location_id"]) input[key] = numeric(input[key])
+        for (const key of ["latitude", "longitude"]) input[key] = numeric(input[key])
         input.is_active = input.is_active === "true"
-        if ((input.reef_location_id || null) !== (site.reef_location_id || null) && [...dirty].some(key=>key.startsWith('chart:'))) throw new Error("請先儲存尚未完成的圖表設定，再變更上層地點。")
+        input.is_approved = input.is_approved === "true"
+        input.reef_location_ids = f.getAll("reef_location_ids").map(Number)
+        input.historical_aliases = String(f.get("historical_aliases")||"").split("\n").map(x=>x.trim()).filter(Boolean)
+        if (JSON.stringify(input.reef_location_ids) !== JSON.stringify(site.reef_location_ids || []) && [...dirty].some(key=>key.startsWith('chart:'))) throw new Error("請先儲存尚未完成的圖表設定，再變更上層地點。")
         // Unrelated saves never turn an automatic/unknown mapping into manual.
         if (!basicForm.querySelector('[name="cwa_air_station_id"]').dataset.changed) delete input.cwa_air_station_id
         const saved = await apiFetch(`/admin/sites/${siteID}`, { method: "PATCH", body: input })
-        const previousLocation = site.reef_location_id
+        const previousLocation = JSON.stringify(site.reef_location_ids)
         Object.assign(site, saved)
-        if (previousLocation !== site.reef_location_id) void mountLocationCharts(body.querySelector("#sw-location-charts"), site.reef_location_id, apiFetch, chartDirty)
+        if (previousLocation !== JSON.stringify(site.reef_location_ids)) void mountAllCharts()
         delete basicForm.querySelector('[name="cwa_air_station_id"]').dataset.changed
         body.querySelector("#sw-station-status").textContent =
           `設定來源：${({manual:"人工指定",imported:"匯入對照",unknown:"未記錄"})[site.cwa_air_station_source] || "未記錄"} ${site.cwa_air_station_updated_at || ""}`
@@ -175,7 +186,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
         const kind = contentForm.elements.kind.value
         return all.filter(
           (c) =>
-            c.kind === kind && Number(c.site_id) === Number(siteID),
+            c.kind === kind && (Number(c.site_id) === Number(siteID) || (c.data.site_ids||[]).includes(Number(siteID)) || (c.data.location_ids||[]).some(id=>(site.reef_location_ids||[]).includes(id))),
         )
       }
       function renderContentOptions() {
@@ -185,7 +196,7 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
       }
       function fillContent() {
         current = choices().find((c) => String(c.id) === contentForm.elements.content_id.value) || null
-        for (const key of ["title", "summary", "date", "source_url", "image_url"])
+        for (const key of ["title", "summary", "date", "end_date", "event_type", "source_url", "image_url"])
           contentForm.elements[key].value = current?.data[key] || ""
         contentForm.elements.publication_status.value = current?.publication_status || "draft"
         dirty.delete("content")
@@ -210,8 +221,9 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
       bindForm(contentForm, async (f) => {
         const kind = String(f.get("kind")),
           data = { ...current?.data }
-        for (const key of ["title", "summary", "date", "source_url", "image_url"])
+        for (const key of ["title", "summary", "date", "end_date", "event_type", "source_url", "image_url"])
           data[key] = f.get(key)
+        if(kind==="annotation"){ data.site_ids=[...new Set([...(data.site_ids||[]),Number(siteID)])];if(!data.event_type)data.event_type="unconfirmed_bleaching" }
         if (!["profile", "annotation"].includes(kind)) throw new Error("調查報告請至文章連結管理，本站僅提供關聯功能")
         if (f.get("publication_status") === "archived" && !window.confirm("確定封存此內容？")) throw new Error("已取消")
         const saved = await apiFetch(`/admin/public-content/${kind}${current ? `/${current.id}` : ""}`, {
@@ -274,7 +286,13 @@ export async function openSiteWorkspace({ siteID, apiFetch, drawer, notify, onSa
         }
       }
       renderLinks()
-      void mountLocationCharts(body.querySelector("#sw-location-charts"), site.reef_location_id, apiFetch, chartDirty)
+      async function mountAllCharts(){
+        const host=body.querySelector("#sw-location-charts")
+        host.innerHTML=`<div data-site-charts></div>${(site.reef_location_ids||[]).map(id=>`<div data-location="${id}"></div>`).join('')}`
+        await mountSiteCharts(host.querySelector('[data-site-charts]'),siteID,apiFetch,chartDirty)
+        for(const id of site.reef_location_ids||[]) await mountLocationCharts(host.querySelector(`[data-location="${id}"]`),id,apiFetch,(key,changed)=>chartDirty(`${id}:${key}`,changed))
+      }
+      void mountAllCharts()
       notify?.({ tone: "info", title: "各區可獨立儲存，草稿不會連帶發布。", id: "site-workspace" })
     },
   })

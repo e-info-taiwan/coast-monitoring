@@ -127,7 +127,9 @@ func (h *PublicHandlers) LocationCharts(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	f, err := service.ParsePublicReefFilter(q)
+	parsedQuery := r.URL.Query()
+	parsedQuery.Del("year") // annual selection is separate from the history range
+	f, err := service.ParsePublicReefFilter(parsedQuery)
 	if err != nil {
 		writeServiceError(w, err, "")
 		return

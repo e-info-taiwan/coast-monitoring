@@ -977,4 +977,3 @@ func TestPasswordLoginUsesXForwardedForIP(t *testing.T) {
 		t.Fatalf("expected countIP = %q, got %q", "203.0.113.195", attempts.countIP)
 	}
 }
-

@@ -20,7 +20,7 @@ func TestPointHealthStatusValidationAndLegacyCompatibility(t *testing.T) {
 		{"unknown coral", "HC", nil, nil, false},
 		{"not applicable", "RC", nil, nil, true},
 		{"noncoral cannot mark", "RC", dataPtr("not_bleached"), nil, false},
-		{"mud composite excluded", "SI(HC)", dataPtr("bleached"), nil, false},
+		{"mud composite supported", "SI(HC)", dataPtr("bleached"), nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := tabletFixture()

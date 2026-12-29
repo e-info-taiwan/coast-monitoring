@@ -29,7 +29,7 @@ func (s *reportStub) Event(_ context.Context, id int) (service.ReefDataDetail, e
 	if s.fail {
 		return service.ReefDataDetail{}, service.ErrNotFound
 	}
-	return service.ReefDataDetail{Event: service.ReefDataEvent{ID: id, EventID: "saved-event"}}, nil
+	return service.ReefDataDetail{Event: service.ReefDataEvent{ID: id, EventID: "saved-event", SurveyDate: "2026-01-01", DepthM: 5, SiteCode: "LD15"}}, nil
 }
 func TestReefReportAdminDownloadAndFilters(t *testing.T) {
 	stub := &reportStub{events: []service.ReefDataEvent{

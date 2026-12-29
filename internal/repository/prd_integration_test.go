@@ -38,7 +38,7 @@ func TestPRDSummariesAndPublication(t *testing.T) {
 		}
 	}
 	var site, survey, line, belt, invert, taxon, impact int
-	scan(`INSERT INTO site(name_zh,name_en,latitude,longitude) VALUES('PRD Fixture','PRDFixture',25,121) RETURNING id`, &site)
+	scan(`INSERT INTO site(name_zh,name_en,latitude,longitude,site_code,is_approved) VALUES('PRD Fixture','PRDFixture',25,121,'TEST-PRD',true) RETURNING id`, &site)
 	scan(`INSERT INTO survey(site_id,start_date,end_date) VALUES($1,'2026-10-02','2026-10-02') RETURNING id`, &survey, site)
 	exec(`INSERT INTO event(survey_id,event_id,survey_date,event_time,depth_m) VALUES($1,'prd-fixture-1','2026-10-02','09:30',5),($1,'prd-fixture-2','2026-10-02','10:30',5)`, survey)
 	scan(`INSERT INTO transect(event_id,method) VALUES('prd-fixture-1','line') RETURNING id`, &line)
@@ -100,7 +100,7 @@ func TestPRDSummariesAndPublication(t *testing.T) {
 	found := map[string]bool{}
 	for _, r := range rows {
 		found[r.EventID] = true
-		if r.EventID == "prd-fixture-2" && (r.Value != nil || r.N != 0 || r.SE != nil) {
+		if r.Time != nil && *r.Time == "14:30" && (r.Value != nil || r.N != 0 || r.SE != nil) {
 			t.Fatalf("all NA became zero: %+v", r)
 		}
 	}

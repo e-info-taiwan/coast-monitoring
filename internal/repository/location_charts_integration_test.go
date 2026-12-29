@@ -40,8 +40,8 @@ func TestLocationChartContract(t *testing.T) {
 	}
 	var loc, s1, s2, v1, v2 int
 	scan(`INSERT INTO reef_location(name) VALUES('測試群島') RETURNING id`, &loc)
-	scan(`INSERT INTO site(name_zh,site_code,reef_location_id) VALUES('群島東','TEST-E',$1) RETURNING id`, &s1, loc)
-	scan(`INSERT INTO site(name_zh,site_code,reef_location_id) VALUES('群島西','TEST-W',$1) RETURNING id`, &s2, loc)
+	scan(`INSERT INTO site(name_zh,site_code,is_approved,reef_location_id) VALUES('群島東','TEST-E',true,$1) RETURNING id`, &s1, loc)
+	scan(`INSERT INTO site(name_zh,site_code,is_approved,reef_location_id) VALUES('群島西','TEST-W',true,$1) RETURNING id`, &s2, loc)
 	scan(`INSERT INTO survey(site_id,start_date,end_date) VALUES($1,'2024-04-13','2025-06-01') RETURNING id`, &v1, s1)
 	scan(`INSERT INTO survey(site_id,start_date,end_date) VALUES($1,'2025-06-01','2025-06-01') RETURNING id`, &v2, s2)
 	exec(`INSERT INTO event(survey_id,event_id,survey_date,event_time,depth_m,publication_status) VALUES
@@ -82,21 +82,22 @@ func TestLocationChartContract(t *testing.T) {
 		return out
 	}
 	out := get(0)
-	if len(out.Charts) != 10 || out.Year == nil || *out.Year != 2025 || len(out.Years) != 2 {
+	if len(out.Charts) != 11 || out.Year == nil || *out.Year != 2025 || len(out.Years) != 2 {
 		t.Fatalf("catalog/year: %+v", out)
 	}
-	counts := []int{10, 10, 5, 10, 6, 5, 3, 10, 1, 1}
+	counts := []int{10, 10, 5, 10, 6, 5, 3, 10, 1, 1, 3}
 	for i, c := range out.Charts {
 		if len(c.Indicators) != counts[i] {
 			t.Fatalf("%s indicators %d", c.Key, len(c.Indicators))
 		}
 	}
+	publicIDs := map[string]string{"loc-early": "RC_20240413_TEST-E_na_5", "loc-late": "RC_20240413_TEST-E_1430_5", "loc-new": "RC_20250601_TEST-E_0900_10", "loc-west": "RC_20250601_TEST-W_0900_5"}
 	row := func(chart, key, event string) service.PublicReefSeries {
 		t.Helper()
 		for _, c := range out.Charts {
 			if c.Key == chart {
 				for _, r := range c.Series {
-					if r.Key == key && r.EventID == event {
+					if r.Key == key && r.EventID == publicIDs[event] {
 						return r
 					}
 				}
@@ -188,8 +189,8 @@ func TestLocationChartContract(t *testing.T) {
 					perEvent = 10
 				}
 				for _, event := range expected {
-					if counts[event] != perEvent {
-						t.Fatalf("%s %s: %d rows, want %d", result.Charts[i].Key, event, counts[event], perEvent)
+					if counts[publicIDs[event]] != perEvent {
+						t.Fatalf("%s %s: %d rows, want %d", result.Charts[i].Key, event, counts[publicIDs[event]], perEvent)
 					}
 				}
 			}
@@ -232,7 +233,7 @@ func TestLocationChartContract(t *testing.T) {
 		t.Fatal("stale save allowed", err)
 	}
 	out = get(2025)
-	if len(out.Charts) != 9 {
+	if len(out.Charts) != 10 {
 		t.Fatal("hidden chart leaked")
 	}
 	setting.Visible = true

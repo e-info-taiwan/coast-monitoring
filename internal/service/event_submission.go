@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 )
@@ -27,7 +28,15 @@ type MergeField struct {
 	Choices  []MergeChoice `json:"choices"`
 	Conflict bool          `json:"conflict"`
 }
+type EventIdentityCandidate struct {
+	ID      int    `json:"id"`
+	EventID string `json:"event_id"`
+	Time    string `json:"event_time"`
+	Status  string `json:"publication_status"`
+}
 type EventMergeReview struct {
+	IdentityCandidates []EventIdentityCandidate `json:"identity_candidates"`
+
 	Candidate       json.RawMessage   `json:"candidate,omitempty"`
 	CandidateFields []MergeField      `json:"candidate_fields"`
 	History         []json.RawMessage `json:"history"`
@@ -109,7 +118,30 @@ func MergeFields(subs []EventSubmission) ([]MergeField, error) {
 		}
 		// Method-specific empty metadata in another handboard is not a competing observation.
 		if object, ok := obj.(map[string]any); ok {
-			methods := map[string]bool{}
+			metadata, _ := object["entry_metadata"].(map[string]any)
+			if metadata == nil {
+				metadata = map[string]any{}
+				object["entry_metadata"] = metadata
+			}
+			for _, k := range []string{"end_time", "destructive_storm", "last_storm"} {
+				if _, ok := metadata[k]; !ok {
+					metadata[k] = nil
+				}
+			}
+			snapshot, _ := metadata["site_snapshot"].(map[string]any)
+			if snapshot == nil {
+				snapshot = map[string]any{}
+			}
+			typ := reflect.TypeOf(SiteDefaults{})
+			for i := 0; i < typ.NumField(); i++ {
+				k := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
+				if _, ok := snapshot[k]; !ok {
+					snapshot[k] = nil
+				}
+			}
+			metadata["site_snapshot"] = snapshot
+			if points,ok:=object["substrate_points"].([]any);ok{for _,value:=range points{if point,ok:=value.(map[string]any);ok{if _,present:=point["disease_status"];!present{point["disease_status"]=nil};if _,present:=point["raw_input_code"];!present{point["raw_input_code"]=nil}}}}
+ methods := map[string]bool{}
 			rows, _ := object["transects"].([]any)
 			for _, row := range rows {
 				if m, ok := row.(map[string]any); ok {
@@ -141,9 +173,9 @@ func MergeFields(subs []EventSubmission) ([]MergeField, error) {
 	out := []MergeField{}
 	for _, f := range fields {
 		if f.Path == "/format" {
-			format := "reefcheck-web-v4"
+			format, _ := f.Choices[0].Value.(string)
 			for _, c := range f.Choices {
-				if c.Value != "reefcheck-web-v4" {
+				if c.Value != format {
 					format = "reefcheck-review-v1"
 				}
 			}

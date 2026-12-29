@@ -1,6 +1,7 @@
 package main
 
 import (
+	"coast-monitoring/internal/repository"
 	"coast-monitoring/internal/service"
 	"context"
 	"encoding/csv"
@@ -74,7 +75,10 @@ func main() {
 	if *publishOnly {
 		importErr = publishExisting(ctx, pool, *csvDir, *dryRun)
 	} else {
-		importErr = runImportWithReplacement(ctx, pool, *csvDir, *dryRun, *substrateFormat, *replaceAll, *backupFile)
+		importErr = prepareSiteMatches(ctx, pool, *csvDir, hash)
+		if importErr == nil {
+			importErr = runImportWithReplacement(ctx, pool, *csvDir, *dryRun, *substrateFormat, *replaceAll, *backupFile)
+		}
 	}
 	status := "completed"
 	if *dryRun {
@@ -277,66 +281,53 @@ func importSites(ctx context.Context, tx pgx.Tx, path string) (map[string]int, e
 	if err != nil {
 		return nil, err
 	}
-
-	for _, r := range rows {
-		nameEn := r["dive_site__lookup"]
-		if nameEn == "" {
-			continue
-		}
-		nameZh := r["name_zh"]
-		region := r["region"]
-		county := r["county"]
-		location := r["location"]
-
-		var lat, lon *float64
-		if r["latitude"] != "" {
-			if v, err := strconv.ParseFloat(r["latitude"], 64); err == nil {
-				lat = &v
-			}
-		}
-		if r["longitude"] != "" {
-			if v, err := strconv.ParseFloat(r["longitude"], 64); err == nil {
-				lon = &v
-			}
-		}
-
-		// Check if exists
-		var existingID int
-		err := tx.QueryRow(ctx, `SELECT id FROM site WHERE name_en = $1`, nameEn).Scan(&existingID)
-		if err == pgx.ErrNoRows {
-			// Insert new site
-			_, err = tx.Exec(ctx, `
-				INSERT INTO site (name_en, name_zh, region, county, location, latitude, longitude)
-				VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6, $7)
-			`, nameEn, nameZh, region, county, location, lat, lon)
-			if err != nil {
-				return nil, fmt.Errorf("insert site %s: %w", nameEn, err)
-			}
-		} else if err != nil {
-			return nil, fmt.Errorf("query site %s: %w", nameEn, err)
-		} else {
-			_, err = tx.Exec(ctx, `UPDATE site SET region=COALESCE(NULLIF($2,''),region),county=COALESCE(NULLIF($3,''),county),location=COALESCE(NULLIF($4,''),location),latitude=COALESCE($5,latitude),longitude=COALESCE($6,longitude) WHERE id=$1`, existingID, region, county, location, lat, lon)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	siteMap := make(map[string]int)
-	dbRows, err := tx.Query(ctx, `SELECT id, name_en FROM site WHERE name_en IS NOT NULL`)
+	hash, _, err := importSourceSnapshot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
-	defer dbRows.Close()
-	for dbRows.Next() {
-		var id int
-		var nameEn string
-		if err := dbRows.Scan(&id, &nameEn); err != nil {
+	sites, err := repository.NewReefDataRepository(tx).ListSites(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for index, row := range rows {
+		var id *int
+		err = tx.QueryRow(ctx, `SELECT target_site_id FROM reef_import_site_match WHERE source_sha256=$1 AND source_filename=$2 AND source_row=$3 AND status IN ('matched','confirmed')`, hash, filepath.Base(path), index+2).Scan(&id)
+		if err != nil && err != pgx.ErrNoRows {
 			return nil, err
 		}
-		siteMap[nameEn] = id
+		if id == nil {
+			code := row["site_code"]
+			if code == "" {
+				code = row["siteCode"]
+			}
+			result := service.MatchImportSite(service.SiteImportIdentity{SiteCode: code, NameZH: row["name_zh"], NameEN: row["dive_site__lookup"]}, sites)
+			id = result.SiteID
+		}
+		if id == nil {
+			return nil, fmt.Errorf("%s 第 %d 列樣點 %q 待人工對應；匯入不建立樣點", filepath.Base(path), index+2, row["dive_site__lookup"])
+		}
+		key := row["dive_site__lookup"]
+		if prior, ok := out[key]; ok && prior != *id {
+			return nil, fmt.Errorf("來源名稱 %q 對應多個樣點", key)
+		}
+		out[key] = *id
 	}
-	return siteMap, dbRows.Err()
+	// Only unique canonical/alias values are eligible as additional survey lookups.
+	for _, site := range sites {
+		for _, name := range append([]string{site.NameEN}, site.HistoricalAliases...) {
+			if name == "" {
+				continue
+			}
+			result := service.MatchImportSite(service.SiteImportIdentity{NameEN: name}, sites)
+			if result.SiteID != nil {
+				if _, ok := out[name]; !ok {
+					out[name] = *result.SiteID
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func loadSubstrateCodes(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
@@ -646,11 +637,24 @@ func importSubstratePoints(ctx context.Context, tx pgx.Tx, path string, transect
 				layer = "surface"
 			}
 
+			health, bleached, disease, err := importPointHealth(r, code, layer)
+			if err != nil {
+				return 0, fmt.Errorf("%s segment %d position %g: %w", transectKey, segment, pos, err)
+			}
+			raw := r["raw_input_code"]
+			if raw == "" {
+				raw = r["substrate_code"]
+			}
+			version := r["source_template_or_version"]
+			if version == "" {
+				version = sourceFormat
+			}
+
 			batch.Queue(`
-				INSERT INTO substrate_point (transect_id, segment, position_m, substrate_layer, substrate_code,raw_input_code,source_template_or_version)
-				VALUES ($1, $2, $3, $4, $5,NULLIF($6,''),NULLIF($7,''))
+				INSERT INTO substrate_point (transect_id, segment, position_m, substrate_layer, substrate_code,raw_input_code,source_template_or_version,health_status,is_bleached,disease_status)
+ VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$10)
 				ON CONFLICT (transect_id, position_m, substrate_layer) DO NOTHING
-			`, transectID, segment, pos, layer, code, r["raw_input_code"], r["source_template_or_version"])
+			`, transectID, segment, pos, layer, code, raw, version, health, bleached, disease)
 		}
 
 		br := tx.SendBatch(ctx, batch)

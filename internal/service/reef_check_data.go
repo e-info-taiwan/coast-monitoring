@@ -18,6 +18,8 @@ type ReefEventDiver struct {
 }
 
 type ReefDataEvent struct {
+	SiteCode              string                  `json:"site_code"`
+	ActivityType          string                  `json:"activity_type"`
 	SubmissionGeneration  int                     `json:"submission_generation"`
 	HasWorkingResult      bool                    `json:"has_working_result"`
 	ReviewStatus          string                  `json:"review_status"`
@@ -68,14 +70,15 @@ type ReefDataMetadata struct {
 }
 
 type ReefDataPoint struct {
-	RawInputCode *string `json:"raw_input_code,omitempty"`
-	ID           int64   `json:"id"`
-	Segment      int     `json:"segment"`
-	Position     float64 `json:"position_m"`
-	Layer        string  `json:"substrate_layer"`
-	Code         string  `json:"substrate_code"`
-	IsBleached   *bool   `json:"is_bleached"`
-	HealthStatus *string `json:"health_status"`
+	DiseaseStatus *bool   `json:"disease_status"`
+	RawInputCode  *string `json:"raw_input_code,omitempty"`
+	ID            int64   `json:"id"`
+	Segment       int     `json:"segment"`
+	Position      float64 `json:"position_m"`
+	Layer         string  `json:"substrate_layer"`
+	Code          string  `json:"substrate_code"`
+	IsBleached    *bool   `json:"is_bleached"`
+	HealthStatus  *string `json:"health_status"`
 }
 
 type ReefBleachingRate struct {
@@ -111,6 +114,7 @@ type ReefDataBelt struct {
 }
 
 type ReefDataImpact struct {
+	SourceUnit   string   `json:"source_unit,omitempty"`
 	RecordStatus string   `json:"record_status,omitempty"`
 	ID           int64    `json:"id"`
 	Segment      int      `json:"segment"`
@@ -137,6 +141,12 @@ type ReefDataParticipant struct {
 }
 
 type ReefDataSite struct {
+	ReefLocationIDs   []int           `json:"reef_location_ids"`
+	ReefLocations     []ReefLocation  `json:"reef_locations"`
+	HistoricalAliases []string        `json:"historical_aliases,omitempty"`
+	SiteDefaults      json.RawMessage `json:"site_defaults,omitempty"`
+	IsApproved        bool            `json:"is_approved"`
+
 	CWAAirStationID        *string    `json:"cwa_air_station_id"`
 	CWAAirStationName      *string    `json:"cwa_air_station_name"`
 	CWAAirStationSource    string     `json:"cwa_air_station_source"`
@@ -162,6 +172,11 @@ type ReefDataSite struct {
 }
 
 type ReefDataSiteInput struct {
+	ReefLocationIDs   *[]int          `json:"reef_location_ids,omitempty"`
+	HistoricalAliases *[]string       `json:"historical_aliases,omitempty"`
+	SiteDefaults      json.RawMessage `json:"site_defaults,omitempty"`
+	IsApproved        *bool           `json:"is_approved,omitempty"`
+
 	CWAAirStationID     *string  `json:"cwa_air_station_id,omitempty"`
 	ReefLocationID      *int     `json:"reef_location_id,omitempty"`
 	SiteCode            *string  `json:"site_code,omitempty"`
@@ -373,6 +388,7 @@ type ReefCheckTransectInput struct {
 }
 
 type ReefCheckSubstratePointInput struct {
+	DiseaseStatus  *bool   `json:"disease_status"`
 	RawInputCode   *string `json:"raw_input_code,omitempty"`
 	TransectKey    string  `json:"transect_key"`
 	Segment        int     `json:"segment"`
@@ -445,6 +461,12 @@ type ReefCheckSurveySubmission struct {
 }
 
 func (s *ReefCheckSurveySubmission) Validate() error {
+	if err := s.EntryMetadata.ValidateObservationInfo(s.Format == "reefcheck-web-v5"); err != nil {
+		return err
+	}
+	if s.Format == "reefcheck-web-v5" && len(s.HandboardPhotos) == 0 {
+		return fmt.Errorf("%w: 每次投稿需有原始記錄板照片", ErrValidation)
+	}
 	if err := ValidateHandboardPhotos(s.HandboardPhotos, s.Transects); err != nil {
 		return err
 	}
@@ -454,7 +476,7 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 	bad := func(msg string) error { return fmt.Errorf("%w: %s", ErrValidation, msg) }
 	for i := range s.Transects {
 		t := &s.Transects[i]
-		if s.Format == "reefcheck-web-v4" {
+		if s.Format == "reefcheck-web-v4" || s.Format == "reefcheck-web-v5" {
 			if t.FishSizeMode != "" && t.FishSizeMode != t.FishLengthMode {
 				return bad("魚類體長模式欄位不一致")
 			}
@@ -512,6 +534,7 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 		"SC": true, "RKC": true, "NIA": true, "SP": true, "RC": true,
 		"RB": true, "SD": true, "SI": true, "OT": true,
 		"SI(HC)": true, "SI(SC)": true, "SI(RKC)": true, "SI(NIA)": true,
+		"SI(HC-a)": true, "SI(HC-b)": true, "SI(HC-c)": true,
 		"SI(SP)": true, "SI(RC)": true, "SI(RB)": true, "SI(SD)": true,
 	}
 	for _, p := range s.SubstratePoints {
@@ -524,9 +547,9 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 		if p.SubstrateLayer != "" && p.SubstrateLayer != "surface" && p.SubstrateLayer != "down" {
 			return bad("底質圖層必須為 surface 或 down")
 		}
-		bleachable := p.SubstrateCode == "HC" || p.SubstrateCode == "HC-a" || p.SubstrateCode == "HC-b" || p.SubstrateCode == "HC-c" || p.SubstrateCode == "SC"
-		if p.IsBleached != nil && (!bleachable || p.SubstrateLayer == "down") {
-			return bad("逐格白化只適用於表面 HC／SC 底質")
+		bleachable := IsCoralPoint(p.SubstrateCode)
+		if (p.IsBleached != nil || p.DiseaseStatus != nil) && (!bleachable || p.SubstrateLayer == "down") {
+			return bad("逐格健康標記只適用於表面或泥下 HC／SC 珊瑚")
 		}
 	}
 	for _, o := range s.BeltObservations {
@@ -571,7 +594,7 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 			return bad("白化與疾病必須上傳 0–100 百分比")
 		}
 	}
-	if s.Format == "reefcheck-web-v4" {
+	if s.Format == "reefcheck-web-v4" || s.Format == "reefcheck-web-v5" {
 		s.Status = "draft"
 		if err := s.validateObservations(); err != nil {
 			return err
@@ -600,11 +623,12 @@ type ReefCheckSubmissionResult struct {
 }
 
 type ReefCheckConfig struct {
-	Sites      []ReefDataSite       `json:"sites"`
-	Codes      []ReefDataCode       `json:"codes"`
-	Taxa       []ReefDataTaxon      `json:"taxa"`
-	Impacts    []ReefDataImpactType `json:"impacts"`
-	EntryBoard *ReefCheckEntryBoard `json:"entry_board,omitempty"`
+	Sites       []ReefDataSite                 `json:"sites"`
+	Codes       []ReefDataCode                 `json:"codes"`
+	Taxa        []ReefDataTaxon                `json:"taxa"`
+	Impacts     []ReefDataImpactType           `json:"impacts"`
+	EntryBoards map[string]ReefCheckEntryBoard `json:"entry_boards,omitempty"`
+	EntryBoard  *ReefCheckEntryBoard           `json:"entry_board,omitempty"`
 }
 
 // EntryBoard is the versioned volunteer template, not the historical catalog.

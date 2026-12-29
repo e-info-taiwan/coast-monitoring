@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"github.com/google/uuid"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -25,7 +27,7 @@ func (r ReefDataRepository) UploadHandboardPhoto(ctx context.Context, in service
 		return out, err
 	}
 	out.ID = uuid.NewString()
-	_, err = r.db.Exec(ctx, `INSERT INTO reef_handboard_photo(id,entry_config_id,site_id,survey_date,method,content_type,image_bytes) VALUES($1,$2,$3,$4,$5,$6,$7)`, out.ID, a.ID, in.SiteID, in.SurveyDate, in.Method, kind, in.Bytes)
+	_, err = r.db.Exec(ctx, `INSERT INTO reef_handboard_photo(id,entry_config_id,site_id,survey_date,method,content_type,image_bytes,original_filename) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, out.ID, a.ID, in.SiteID, in.SurveyDate, in.Method, kind, in.Bytes, filepath.Base(strings.ReplaceAll(in.OriginalFilename, "\\", "/")))
 	return out, err
 }
 func (r ReefDataRepository) HandboardPhoto(ctx context.Context, id string) ([]byte, string, error) {

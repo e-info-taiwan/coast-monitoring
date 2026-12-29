@@ -8,7 +8,7 @@
 | --- | --- |
 | 珊瑚礁體檢總部上傳格式 | 每場一份 Site。依實際調查方法提供 Line、Belt 工作簿 |
 | TaiBIF 上傳格式 | Line 匯出表層逐點底質長表 XLSX，保留原始輸入碼與底質分類。Belt 匯出 Event-Core、Occurance（沿用交付檔名）、MoF 及 eMoF 四份 CSV，依場次與子樣區關聯 |
-| 內部科導分析格式 | 依調查方法提供底質與生物分析工作簿，另按樣點與深度產生 Summary |
+| 內部科導分析格式 | 依所選氣瓶及實際方法提供底質與生物分析工作簿、跨場次比較 Summary，以及當次與歷年獨立 PNG |
 
 點選「其他下載」可個別下載下列工作簿。
 
@@ -19,7 +19,7 @@
 | 樣點 Site Excel | DATA 包含日期、時間、度分秒座標、環境及調查團隊，FIELD SHEET SITE 可列印使用 |
 | 下載報告套組 ZIP | 每場一份 Site，另依該場記錄的方法產生 Line 和 Belt，並依樣點附上 Summary |
 
-樣點優先使用英文名稱。Line 以 HC 表示硬珊瑚型態，以 SI 表示表層泥沙複合代碼。NA 保留，計算各段覆蓋率時排除 NA 與空白點。Belt 百分比依 Excel 的百分比格式儲存。Site 資料庫未記錄的欄位留白，水溫依調查深度填到對應的 3 m 或 10 m 欄位。
+樣點優先使用正式英文名稱。Line 以 HC 表示硬珊瑚型態，以 SI 表示表層泥沙複合代碼。NA 保留，計算各段覆蓋率時排除 NA 與空白點。Belt 百分比依 Excel 的百分比格式儲存。Site 資料庫未記錄的欄位留白，單一實測水溫同時填入 Surface、3 m、10 m 三格，實際觀測深度另行保留。天氣保留原值、僅在總部輸出轉為 sunny／cloudy／raining；能見度上下限相同時輸出單值。
 
 底質與生物的「詳細資料」下載保留台灣版原始記錄、尺寸與 EXPORT 附表，Summary 提供歷年比較。
 
@@ -42,19 +42,35 @@
 ## 統計與資料完整性
 
 - 底質 DATA 保留四段 × 40 點的原始排列。輸入碼含 0／1～9、a／b／c、91～98、9a／9b／9c。底層 `down` 記錄不輸出。
-- 空白／NA 不補為零。覆蓋率使用各段有效點數作分母；Mean 是有效段的平均覆蓋率。SD 使用 n−1，SE=SD/√n；n<2 時 SD／SE 留白。公式亦使用有效段數，避免開啟 Excel 重算後回到固定四段分母。
+- 空白／NA 不補為零。整體覆蓋率為各段該類點數總和除以各段有效點數總和；例如 10/40 與 10/20 合計為 20/60。段次百分比用於計算 SD／SE：SD 使用 n−1，SE=SD/√n；n<2 時 SD／SE 留白。表面硬珊瑚型態以 A+B+C 為分母，混有未分型 HC 時排除該次型態統計。
 - 魚類尺寸資料填入原範本各列，再推導整合數字、石斑魚與硨磲貝總數。若資料未分體長，標示未分體長，不把總數推定成某一尺寸；EXPORT 附表保留原始尺寸欄位。
 - 長刺海膽以每段 Diadema + Echinothrix 推導，再重新計算 SD／SE；任一成員缺值時該段合計留白。原本分開的海膽欄仍保留。
 - 珊瑚損害與垃圾同時保留原始件數及 0～3 衍生級別；原範本的環境衝擊圖使用級別。疾病百分比不推定為逐點疾病數。逐點白化與舊手填總數依現有來源使用，不相加。
-- EXPORT 原有欄位位置保留，另外在右側加上 event_id 與 TaiBIF_event_id；魚類／無脊椎每子樣區使用 `_S1`～`_S4`，底質沿用氣瓶 ID。原始底質拆欄、記錄狀態、自訂物種、罕見生物尺寸與備註附在 EXPORT 下方。
+- EXPORT 原有欄位位置保留，另外在右側加上 event_id 與 TaiBIF_event_id。交換 ID 使用 `RC_yyyymmdd_siteCode_hhmm_depth`，子樣區加 `_1`～`_4`；歷史無時間使用 `na`，內部原始 event_id 不改寫。原始底質拆欄、記錄狀態、自訂物種、罕見生物尺寸與備註附在 EXPORT 下方。
 - 圖表的範例數值快取全部清除並依新資料重建，標題換成實際樣點、日期、深度。下載後不需先重算才能看到正確圖表。
 - 使用者文字寫為文字，不能成為公式。帳號 email、活動代碼不匯出。
 
 ## 歷年與跨深度 Summary
 
-Summary 僅使用**這次選取的場次**，不混入範例歷史資料。要下載歷年比較，請在列表選擇樣點與需要的年份後下載篩選套組。
+Summary 首頁使用這次選取的氣瓶。歷年頁另依選取的樣點＋深度，從資料庫取得全部已發布歷史並加入所選氣瓶；不受首頁日期、清單分頁及手動選取 100 場的限制。未選草稿及封存場次不自動納入，範例工作簿資料不作為執行來源。
 
-每個樣點依深度排序，沿用原範本每份兩個深度的配置。超過兩個深度時，ZIP 自動分成多份 Summary，不截斷。最新日期頁填入最新日期各深度的資料，該日缺少某深度時留白；不拿其他日期冒充同日資料。歷年頁包含所有選取日期，遇到同日多支氣瓶時保留時間／次序，不相加。圖表來源及誤差棒範圍跟隨實際資料欄數。
+每頁比較兩個氣瓶，超過兩個時在同一工作簿增加比較頁及對應歷年頁。首頁列出完整選取清單，系列標明樣點、深度、日期、時間、活動類型及發布狀態。同深度常規與 EcoDiver、同日不同時間及跨站均保留，不取最後一筆覆蓋。圖表來源、快取及正負誤差棒範圍跟隨各頁實際欄數。歷年資料新增或更正後，重新下載即可反映。
+
+## TaiBIF 契約
+
+Belt 批次合併為一組四份 CSV，各檔只有一列表頭。Event-Core、Occurance、MoF、eMoF 依序為 18、15、6、6 欄，eMoF 的 eventID 與 occurrenceID 指向同一子樣區。缺正式 siteCode、英文行政區或分類對照、交換 ID 重複時，產檔失敗並提示核對，不提供殘缺 ZIP。
+
+Occurrence 包含 kingdom、phylum、class、order、family。石鱸依明確分級記錄輸出 adult／juvenile，不將其他段的幼魚記錄套到本段。recordedBy 使用該方法的完整中文記錄者，多人以 ` | ` 分隔；sharks、turtles、mantas 留白。空白 Other＝0 排除，具名物種的 0 保留。
+
+MoF 珊瑚損害及垃圾保留原始件數與 count，科導圖才使用 0–3 級；歷史只有級別時標記 historical_level，不反推件數。蝶魚 ≥5 cm 的 eMoF 為 at least 5。底質長表逐點保留原始碼、泥下屬性與 Disease；沒有逐點疾病資料的歷史紀錄不推定為正常或疾病。
+
+## 年度原始檔備份
+
+後台選擇年度後按「年度原始檔備份」，先取得全年檔案清單及未壓縮總大小，再每批下載 25 檔；不受場次列表分頁或 100 場報表上限限制。每批包含 manifest.json，記錄原始檔名、氣瓶與方法。缺少歷史原始 Excel 會列於 missing_originals，重建的報表不冒充原始檔。備份期間清單版本變更會回報衝突，須重新下載完整批次。
+
+管理 API：`GET /api/admin/reef-check-data/backups/{year}`；ZIP 使用同一路徑加 `/archive.zip?offset=0&version=清單版本`。後續 offset 每次加 25。備份沿用管理員權限，不公開檔案。
+
+維運可執行 `go run ./cmd/reef-annual-backup --year 2026 --directory /private/backups --retention-days 90`。儲存位置亦可用 REEF_BACKUP_DIRECTORY；retention-days 預設 0（不自動清理）。頻率由外部排程器設定。`--original-file` 搭配 `--event-ids` 可補登原始 Excel 與內部氣瓶 ID，未提供檔案不會自動尋找或猜測來源。
 
 ## API
 
@@ -71,7 +87,7 @@ GET /api/admin/reef-check-data/events/{id}/report.xlsx?kind=summary
 GET /api/admin/reef-check-data/reports.zip?format=internal&year=2026&site=2&method=line&search=合界
 ```
 
-舊 `.xlsx` 路徑保留，沒有 kind 時預設 Summary；多樣點或超過兩個深度需改用 ZIP。兩者沿用 admin session 權限，回傳 attachment、`Cache-Control: no-store`。無符合場次為 404，無效參數／沒有對應方法／超過數量上限為 400；不回傳部分工作簿。
+舊 `.xlsx` 路徑保留，沒有 kind 時預設 Summary；多場比較可用列表 ZIP。兩者沿用 admin session 權限，回傳 attachment、`Cache-Control: no-store`。無符合場次為 404，無效參數／沒有對應方法／超過數量上限為 400；不回傳部分工作簿。
 
 ## 驗證
 
@@ -82,4 +98,4 @@ GOCACHE=/tmp/coast-report-go-cache go test ./internal/report ./internal/http -ru
 node --check web/admin/reef-data.js
 ```
 
-執行環境的 OAuth discovery 測試因無法監聽本機連接埠需略過；原本完整 CI 仍執行所有測試。尚未以 Excel／LibreOffice 做人工視覺確認。
+2026-12-29 本機 Go 全套（含隔離 PGlite 資料庫整合）及 116 項 JavaScript 測試通過。桌面 Excel 重算、客戶 A1–A10 真實資料逐檔驗收及外部平台上傳仍需分別驗證，不能以公式／XML 自動檢查代替。

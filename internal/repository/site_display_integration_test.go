@@ -40,12 +40,12 @@ func TestSiteDisplayActivityReportAndChartTransactions(t *testing.T) {
 	ids := []int{}
 	for _, name := range []string{"A", "B", "C"} {
 		var id int
-		must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES($1,$1,$1) RETURNING id`, "Display"+name).Scan(&id))
+		must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code,is_approved) VALUES($1,$1,$1,true) RETURNING id`, "Display"+name).Scan(&id))
 		ids = append(ids, id)
 	}
 	display, err := repo.SiteDisplay(ctx, ids[0], false)
 	must(err)
-	if len(display.EffectiveSettings) != 6 {
+	if len(display.EffectiveSettings) != len(service.ChartKeys) {
 		t.Fatal(display)
 	}
 	profileInput := service.PublicContentInput{Kind: "profile", SiteID: &ids[0], Data: service.ContentData{Title: "Original profile"}}

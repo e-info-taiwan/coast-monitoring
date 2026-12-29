@@ -41,7 +41,7 @@ func TestScopedPublicStatisticsContract(t *testing.T) {
 		}
 	}
 	var site, survey, line, belt, taxon int
-	scan(`INSERT INTO site(name_zh,name_en) VALUES('統計測試','StatsFixture') RETURNING id`, &site)
+	scan(`INSERT INTO site(name_zh,name_en,site_code,is_approved) VALUES('統計測試','StatsFixture','TEST-STATS',true) RETURNING id`, &site)
 	scan(`INSERT INTO survey(site_id,start_date,end_date) VALUES($1,'2024-04-13','2024-04-13') RETURNING id`, &survey, site)
 	exec(`INSERT INTO event(survey_id,event_id,survey_date,event_time,depth_m,publication_status) VALUES($1,'stats-morning','2024-04-13','na',5,'published'),($1,'stats-afternoon','2024-04-13','14-30',5,'published')`, survey)
 	scan(`INSERT INTO transect(event_id,method) VALUES('stats-morning','line') RETURNING id`, &line)
@@ -79,10 +79,10 @@ func TestScopedPublicStatisticsContract(t *testing.T) {
 		if _, err := time.Parse(time.RFC3339Nano, r.UpdatedAt); err != nil {
 			t.Fatalf("non ISO timestamp: %q", r.UpdatedAt)
 		}
-		if r.EventID == "stats-morning" && r.Time != nil {
+		if r.EventID == "RC_20240413_TEST-STATS_na_5" && r.Time != nil {
 			t.Fatalf("unknown time must be null: %+v", r)
 		}
-		if r.EventID == "stats-afternoon" && (r.Time == nil || *r.Time != "14:30") {
+		if r.EventID == "RC_20240413_TEST-STATS_1430_5" && (r.Time == nil || *r.Time != "14:30") {
 			t.Fatalf("time not normalized: %+v", r)
 		}
 		if r.Chart != "taxa" && (r.TaxonID != nil || r.Size != nil || r.Mode != nil || r.TaxonGroup != "") {

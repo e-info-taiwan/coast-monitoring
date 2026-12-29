@@ -3,6 +3,7 @@ package httpx
 import (
 	"coast-monitoring/internal/report"
 	"coast-monitoring/internal/service"
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -167,10 +168,24 @@ func (h *AdminHandlers) ExportReefReports(w http.ResponseWriter, r *http.Request
 func (h *AdminHandlers) writeReefWorkbook(w http.ResponseWriter, r *http.Request, details []service.ReefDataDetail) {
 	var data []byte
 	var err error
+	history := details
+	format, kind := r.URL.Query().Get("format"), r.URL.Query().Get("kind")
+	needsHistory := strings.HasSuffix(r.URL.Path, ".zip") && (format == "" || format == "internal") || !strings.HasSuffix(r.URL.Path, ".zip") && (kind == "" || kind == "summary")
+	if needsHistory {
+		if store, ok := h.ReefData.(interface {
+			ReportHistory(context.Context, []service.ReefDataDetail) ([]service.ReefDataDetail, error)
+		}); ok {
+			history, err = store.ReportHistory(r.Context(), details)
+			if err != nil {
+				writeServiceError(w, err, "無法載入完整歷年資料，未產生報告")
+				return
+			}
+		}
+	}
 	contentType := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 	filename := "reef-check-report.xlsx"
 	if strings.HasSuffix(r.URL.Path, ".zip") {
-		data, err = report.FormatArchive(details, r.URL.Query().Get("format"))
+		data, err = report.FormatArchiveWithHistory(details, history, r.URL.Query().Get("format"))
 		contentType = "application/zip"
 		filename = "reef-check-reports.zip"
 	} else {
@@ -178,7 +193,7 @@ func (h *AdminHandlers) writeReefWorkbook(w http.ResponseWriter, r *http.Request
 		if kind == "" {
 			kind = "summary"
 		}
-		data, err = report.TemplateWorkbook(details, kind)
+		data, err = report.TemplateWorkbookWithHistory(details, history, kind)
 	}
 	if err != nil {
 		writeServiceError(w, err, "無法產生範本報告")

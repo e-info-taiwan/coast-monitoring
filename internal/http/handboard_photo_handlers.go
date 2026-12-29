@@ -29,7 +29,7 @@ func (h *AppHandlers) UploadReefHandboardPhoto(w http.ResponseWriter, r *http.Re
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
-	f, _, err := r.FormFile("photo")
+	f, header, err := r.FormFile("photo")
 	if err != nil {
 		writeError(w, 400, "缺少手板照片")
 		return
@@ -41,7 +41,7 @@ func (h *AppHandlers) UploadReefHandboardPhoto(w http.ResponseWriter, r *http.Re
 		return
 	}
 	site, _ := strconv.Atoi(r.FormValue("site_id"))
-	out, err := store.UploadHandboardPhoto(r.Context(), service.HandboardPhotoUpload{ActivityCode: r.FormValue("activity_code"), SiteID: site, SurveyDate: r.FormValue("survey_date"), Method: r.FormValue("method"), Bytes: data})
+	out, err := store.UploadHandboardPhoto(r.Context(), service.HandboardPhotoUpload{OriginalFilename: header.Filename, ActivityCode: r.FormValue("activity_code"), SiteID: site, SurveyDate: r.FormValue("survey_date"), Method: r.FormValue("method"), Bytes: data})
 	if err != nil {
 		writeServiceError(w, err, "照片上傳失敗")
 		return

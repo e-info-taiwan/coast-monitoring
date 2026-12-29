@@ -86,8 +86,6 @@ type SaveObservationRequest struct {
 	Notes      string `json:"notes"`
 }
 
-
-
 type AuditLogResponse struct {
 	ID          string `json:"id"`
 	Action      string `json:"action"`

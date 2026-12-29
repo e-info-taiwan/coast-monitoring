@@ -84,7 +84,7 @@ func (r ReefDataRepository) SiteDisplay(ctx context.Context, siteID int, admin b
 			}
 		}
 	}
-	content, err := jsonRows[service.PublicContent](ctx, r.db, `SELECT to_jsonb(c) FROM public_content c WHERE site_id=$1 AND kind IN ('profile','annotation') AND publication_status='published' ORDER BY updated_at DESC,id DESC`, siteID)
+	content, err := jsonRows[service.PublicContent](ctx, r.db, `SELECT CASE WHEN c.kind='annotation' THEN to_jsonb(c)||jsonb_build_object('data',reef_annotation_scope(c.data,c.site_id)) ELSE to_jsonb(c) END FROM public_content c WHERE (site_id=$1 OR (kind='annotation' AND (data->'site_ids' @> to_jsonb(ARRAY[$1::int]) OR EXISTS(SELECT 1 FROM reef_location_site m WHERE m.site_id=$1 AND data->'location_ids' @> to_jsonb(ARRAY[m.location_id]))))) AND kind IN ('profile','annotation') AND publication_status='published' ORDER BY updated_at DESC,id DESC`, siteID)
 	if err != nil {
 		return out, err
 	}

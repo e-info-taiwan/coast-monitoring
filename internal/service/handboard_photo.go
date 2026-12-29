@@ -16,11 +16,12 @@ type HandboardPhoto struct {
 	Method string `json:"method"`
 }
 type HandboardPhotoUpload struct {
-	ActivityCode string
-	SiteID       int
-	SurveyDate   string
-	Method       string
-	Bytes        []byte
+	OriginalFilename string
+	ActivityCode     string
+	SiteID           int
+	SurveyDate       string
+	Method           string
+	Bytes            []byte
 }
 
 func ValidateHandboardImage(data []byte) (string, error) {

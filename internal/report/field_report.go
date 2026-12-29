@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"coast-monitoring/internal/service"
 )
@@ -81,23 +82,46 @@ func siteFieldReport(d *eventData) ([]byte, error) {
 	s.set("B6", "Taiwan")
 	s.set("E6", e.County)
 	s.set("H6", e.Location)
-	s.set("B7", excelDate(e.SurveyDate))
+	day, err := time.Parse("2006-01-02", e.SurveyDate)
+	if err != nil {
+		return nil, err
+	}
+	s.set("B7", day.Format("01-02-2006"))
 	s.set("E7", excelTime(e.EventTime))
 	weather, air, lat, lon := metadata(d)
 	setCoordinate(s, "8", lat, "N", "S")
 	setCoordinate(s, "9", lon, "E", "W")
 	s.set("C11", air)
+	switch weather {
+	case "Sunny", "晴":
+		weather = "sunny"
+	case "Partly Cloudy", "Cloudy", "多雲", "陰":
+		weather = "cloudy"
+	case "Raining", "雨":
+		weather = "raining"
+	}
 	s.set("B17", weather)
+	if e.EntryMetadata != nil {
+		s.set("H7", excelTime(e.EntryMetadata.EndTime))
+		fillSiteSnapshot(s, e.EntryMetadata)
+	}
 	var vis []string
 	var water *float64
 	for _, t := range d.detail.Transects {
+		if water != nil && t.WaterTemp != nil && *water != *t.WaterTemp {
+			return nil, fmt.Errorf("%w: %s 各方法水溫衝突", service.ErrValidation, e.EventID)
+		}
 		if water == nil {
 			water = t.WaterTemp
 		}
 		var visibility string
 		switch {
 		case t.VisibilityMin != nil && t.VisibilityMax != nil:
-			visibility = fmt.Sprintf("%g–%g", *t.VisibilityMin, *t.VisibilityMax)
+			if *t.VisibilityMin == *t.VisibilityMax {
+				visibility = fmt.Sprintf("%g", *t.VisibilityMin)
+			} else {
+				return nil, fmt.Errorf("%w: %s 能見度為歷史範圍 %g–%g，請核對單值", service.ErrValidation, e.EventID, *t.VisibilityMin, *t.VisibilityMax)
+			}
 		case t.VisibilityMin != nil:
 			visibility = fmt.Sprintf("≥%g", *t.VisibilityMin)
 		case t.VisibilityMax != nil:
@@ -110,11 +134,11 @@ func siteFieldReport(d *eventData) ([]byte, error) {
 	if water == nil {
 		water = e.WaterTemp
 	}
-	switch e.DepthM {
-	case 3:
-		s.set("G11", value(water))
-	case 10:
-		s.set("I11", value(water))
+	for _, cell := range []string{"E11", "G11", "I11"} {
+		s.set(cell, value(water))
+	}
+	if len(vis) > 1 {
+		return nil, fmt.Errorf("%w: %s 各方法能見度衝突", service.ErrValidation, e.EventID)
 	}
 	s.set("C18", strings.Join(vis, " / "))
 	for role, cell := range map[string]string{"team_leader": "B55", "team_scientist": "B56"} {
@@ -205,8 +229,13 @@ func lineFieldReport(d *eventData) ([]byte, error) {
 		}
 		statsCells(s, row, cols, []string{"J", "L"}, counts)
 		rng := fmt.Sprintf("P%d:S%d", row, row)
-		_, mean, sd, se := statsValues(ratios)
-		fieldMean(s, fmt.Sprintf("M%d", row), rng, mean)
+		_, _, sd, se := statsValues(ratios)
+		_, pooled, _, _ := d.summary("line_" + code)
+		var mean any
+		if pooled != nil {
+			mean = pooled.(float64) / 100
+		}
+		s.formula(fmt.Sprintf("M%d", row), fmt.Sprintf(`IFERROR(SUM(B%d,D%d,F%d,H%d)/I62,"")`, row, row, row, row), mean)
 		s.formula(fmt.Sprintf("O%d", row), fmt.Sprintf(`IF(COUNT(%s)<2,"",STDEV(%s))`, rng, rng), sd)
 		for _, gr := range graphRows[i] {
 			fieldGraph(g, gr, row, "M", "O", "DATA!"+rng, mean, se)
@@ -280,7 +309,7 @@ func beltFieldReport(d *eventData) ([]byte, error) {
 		{10, 5, "butterfly_total"}, {11, 6, "sweetlips_total"}, {12, 7, "snapper_total"}, {13, 8, "barramundi"},
 		{14, 10, "humphead"}, {15, 11, "bumphead"}, {16, 12, "parrot_combined"}, {17, 13, "moray"},
 		{20, 16, "grouper_30_40"}, {21, 17, "grouper_40_50"}, {22, 18, "grouper_50_60"}, {23, 19, "grouper_60"}, {24, 9, "grouper_large"},
-		{29, 22, "shrimp"}, {30, 23, "diadema"}, {31, 24, "pencil"}, {32, 25, "collector"}, {33, 26, "cucumber"}, {34, 27, "crown"}, {35, 29, "triton"}, {36, 30, "lobster"},
+		{29, 22, "shrimp"}, {30, 23, "long_spined"}, {31, 24, "pencil"}, {32, 25, "collector"}, {33, 26, "cucumber"}, {34, 27, "crown"}, {35, 29, "triton"}, {36, 30, "lobster"},
 		{39, 33, "clam_small"}, {40, 34, "clam_10_20"}, {41, 35, "clam_20_30"}, {42, 36, "clam_30_40"}, {43, 37, "clam_40_50"}, {44, 38, "clam_50"}, {45, 28, "clam_total"},
 		{50, 41, "anchor_level"}, {51, 42, "dynamite_level"}, {52, 43, "damage_other_level"}, {53, 44, "fishnet_level"}, {54, 45, "trash_level"},
 		{55, 48, "bleach_population"}, {56, 52, "bleach_colony"}, {58, 56, "black_band"}, {59, 57, "white_band"},
@@ -330,4 +359,45 @@ func beltFieldReport(d *eventData) ([]byte, error) {
 		return nil, err
 	}
 	return b.bytes()
+}
+
+func fillSiteSnapshot(s *templateSheet, m *service.ReefCheckEntryMetadata) {
+	yesno := func(v *bool) any {
+		if v == nil {
+			return nil
+		}
+		if *v {
+			return "Yes"
+		}
+		return "No"
+	}
+	s.set("C24", yesno(m.DestructiveStorm))
+	s.set("I24", m.LastStorm)
+	d := m.SiteSnapshot
+	if d == nil {
+		return
+	}
+	values := map[string]any{
+		"C10": d.Orientation, "C13": d.DistanceShoreM, "H13": d.DistanceRiverKM, "B14": d.RiverMouthWidth,
+		"C15": d.PopulationDistanceKM, "H15": d.PopulationThousands, "G18": yesno(d.BestReef),
+		"B20": strings.Join(d.SiteChoice, " / "), "H20": d.SiteChoiceOther, "B23": d.Shelter,
+		"C25": d.HumanImpact, "B26": d.Silt, "B27": d.DynamiteFishing, "B28": d.PoisonFishing, "B29": d.AquariumFishing,
+		"C30": d.FoodInvertebrateCollection, "C31": d.SouvenirInvertebrateCollection, "C32": d.Tourism,
+		"C33": d.Sewage, "C34": d.IndustrialPollution, "C35": d.CommercialFishing, "C36": d.LiveFishTrade, "C37": d.RecreationalFishing,
+		"C38": d.Yachts, "B39": d.OtherImpact, "C42": yesno(d.Protected), "B43": yesno(d.ProtectionEnforced), "C44": d.Poaching,
+		"C45": strings.Join(d.ProhibitedActivities, " / "), "G47": d.ProhibitedOther, "B57": d.Sponsors,
+	}
+	if d.Country != "" {
+		values["B6"] = d.Country
+	}
+	for cell, value := range values {
+		if v, ok := value.(*float64); ok {
+			if v == nil {
+				value = nil
+			} else {
+				value = *v
+			}
+		}
+		s.set(cell, value)
+	}
 }

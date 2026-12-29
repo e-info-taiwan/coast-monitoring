@@ -45,6 +45,12 @@ func resolveAirSource(ctx context.Context, db DBTX, m *service.ReefCheckEntryMet
 }
 
 func saveEntryMetadata(ctx context.Context, db DBTX, eventID int, entryConfig any, m service.ReefCheckEntryMetadata) error {
+	if err := m.ValidateObservationInfo(false); err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, `UPDATE event SET end_time=COALESCE(NULLIF($2,''),end_time),destructive_storm=COALESCE($3,destructive_storm),last_storm=CASE WHEN $3::bool=false THEN NULL ELSE COALESCE(NULLIF($4,''),last_storm) END,site_snapshot=COALESCE($5,site_snapshot) WHERE id=$1`, eventID, m.EndTime, m.DestructiveStorm, m.LastStorm, m.SiteSnapshot); err != nil {
+		return err
+	}
 	source := m.AirTemperatureSource
 	if source == "" {
 		source = "unknown"

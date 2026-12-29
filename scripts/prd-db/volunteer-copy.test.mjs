@@ -84,7 +84,7 @@ test('review preserves per-sheet counts and submit safeguards without duplicate 
   assert.equal(f.doc.querySelectorAll('.review-row').length,5)
   assert.equal(f.doc.querySelectorAll('.review-count').length,5)
   assert.ok(f.doc.querySelector('#acknowledge'))
-  assert.equal(f.doc.querySelector('[data-action="zero"]').nextElementSibling.dataset.action,'complete')
+  assert.equal(f.doc.querySelector('[data-action="zero"]'),null);assert.ok(f.doc.querySelector('[data-action="complete"]'))
   assert.equal(f.doc.querySelector('.event-preview'),null)
   f.run(`points.forEach((p,i)=>state.line[p.key]=i<16?'3':'6');state.rkcNote='';render()`)
   assert.ok(f.doc.querySelector('[data-state="rkcNote"]'))
@@ -96,7 +96,7 @@ test('review preserves per-sheet counts and submit safeguards without duplicate 
 test('saved, local, loading and failed results tell one accurate status and retain recovery actions',()=>{
  const f=setup();try{
   f.run(`step=4;state.dbSave={receipt_id:'RC-FIXTURE',saved_at:'2026-11-16T01:30:00Z'};render()`)
-  assert.equal(f.doc.querySelector('h1').textContent,'已送出，待窗口審核')
+  assert.match(f.doc.querySelector('h1').textContent,/已送出，待自然環資工作人員確認.*2026年度 測試樣點/)
   assert.equal((f.doc.querySelector('#main').textContent.match(/RC-FIXTURE/g)||[]).length,1)
   assert.equal(f.doc.querySelector('.success-panel h2'),null)
   assert.ok(f.doc.querySelector('[data-action="new-same"]'))

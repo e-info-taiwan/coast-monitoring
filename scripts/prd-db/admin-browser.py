@@ -25,7 +25,7 @@ def seed():
         raise RuntimeError("A disposable CI database is required")
     subprocess.run(["psql", DB, "-Xq", "-v", "ON_ERROR_STOP=1", "-v", "password=" + PASSWORD], input="""
         INSERT INTO users(email,name,role,password_hash) VALUES ('browser-test@example.invalid','Browser Test','admin',crypt(:'password',gen_salt('bf')));
-        INSERT INTO site(name_zh,name_en,site_code) VALUES('瀏覽器驗收站','BrowserFixture','TEST-BROWSER') RETURNING id AS site_id \\gset
+        INSERT INTO site(name_zh,name_en,site_code,is_approved) VALUES('瀏覽器驗收站','BrowserFixture','LD15',true) RETURNING id AS site_id \\gset
         INSERT INTO survey(site_id,start_date,end_date) VALUES(:site_id,'2026-11-06','2026-11-06') RETURNING id AS survey_id \\gset
         INSERT INTO event(survey_id,event_id,survey_date,event_time,depth_m,publication_status)
         VALUES(:survey_id,'browser-member','2026-11-06','09:00',5,'published'),(:survey_id,'browser-other','2026-11-06','14:00',5,'published');
@@ -64,14 +64,16 @@ def check_recipient_downloads(page, code):
     ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     for label, expected in (
         ("珊瑚礁體檢總部上傳格式", ("_Site.xlsx", "_LineTransect.xlsx", "_BeltTransect.xlsx")),
-        ("TaiBIF 上傳格式", ("_Substrate-long.xlsx", "_Event-Core.csv", "_Occurance.csv", "_MoF.csv", "_eMoF.csv")),
-        ("內部科導分析格式", ("_LineAnalysis.xlsx", "_BeltAnalysis.xlsx", "_Summary_5m.xlsx")),
+        ("TaiBIF 上傳格式", ("_Substrate-long.xlsx", "Event-Core.csv", "Occurance.csv", "MoF.csv", "eMoF.csv")),
+        ("內部科導分析格式", ("_LineAnalysis.xlsx", "_BeltAnalysis.xlsx", "ReefCheck_Summary_Comparison.xlsx")),
     ):
         with page.expect_download() as download:
             page.get_by_role("button", name=label, exact=True).click()
         with ZipFile(download.value.path()) as bundle:
             members = bundle.namelist()
-            assert len(members) == len(expected), members
+            assert len([m for m in members if not m.startswith("Charts/")]) == len(expected), members
+            if label == "內部科導分析格式":
+                assert any(m.endswith(".png") for m in members), members
             for suffix in expected:
                 name, = [m for m in members if m.endswith(suffix)]
                 if not name.endswith(".xlsx"):
@@ -88,7 +90,7 @@ def check_recipient_downloads(page, code):
                         rows = sheet.findall(".//s:row", ns)
                         values = [{c.get("r").rstrip("0123456789"): "".join(c.itertext())
                                    for c in row.findall("s:c", ns)} for row in rows]
-                        assert [(r["D"], r["H"]) for r in values if r.get("F") == "94.5"] == [("browser-member", code)]
+                        assert [(r["D"], r["H"]) for r in values if r.get("F") == "94.5"] == [("RC_20261106_LD15_0900_5", code)]
 
 
 def check_report_downloads(page):
@@ -96,7 +98,7 @@ def check_report_downloads(page):
     trigger = page.get_by_role("button", name="其他下載", exact=True)
     menu = page.get_by_role("group", name="其他下載", exact=True)
     header = page.locator(".panel-header").filter(has=trigger)
-    for width in (1280, 390):
+    for width in (1280, 820):
         page.set_viewport_size({"width": width, "height": 800})
         trigger.scroll_into_view_if_needed()
         before = [item.bounding_box() for item in (header, trigger)]

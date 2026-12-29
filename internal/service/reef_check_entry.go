@@ -7,6 +7,11 @@ import (
 )
 
 type ReefCheckEntryMetadata struct {
+	EndTime          string        `json:"end_time"`
+	DestructiveStorm *bool         `json:"destructive_storm"`
+	LastStorm        string        `json:"last_storm"`
+	SiteSnapshot     *SiteDefaults `json:"site_snapshot,omitempty"`
+
 	AirTemperatureSource    string                   `json:"air_temperature_source"`
 	AirTemperatureReference *AirTemperatureReference `json:"air_temperature_reference"`
 	Weather                 string                   `json:"weather"`
@@ -104,6 +109,29 @@ func (s *ReefCheckSurveySubmission) validateTabletEntry() error {
 	if err := m.ValidateAirSource(); err != nil {
 		return err
 	}
+	if s.Format == "reefcheck-web-v5" {
+		if m.Weather != "Sunny" && m.Weather != "Partly Cloudy" && m.Weather != "Cloudy" && m.Weather != "Raining" {
+			return bad("請選擇天氣")
+		}
+		var water, visibility *float64
+		for _, t := range s.Transects {
+			if t.WaterTempC == nil {
+				return bad("請填寫實測水溫")
+			}
+			v := t.VisibilityM
+			if v == nil {
+				v = t.VisibilityMinM
+			}
+			if v == nil || t.VisibilityMaxM != nil && *t.VisibilityMaxM != *v {
+				return bad("新版能見度需填寫單一實測值")
+			}
+			if water != nil && *water != *t.WaterTempC || visibility != nil && *visibility != *v {
+				return bad("同一氣瓶的水溫及能見度需一致")
+			}
+			water = t.WaterTempC
+			visibility = v
+		}
+	}
 	methods := map[string]bool{}
 	morphology := ""
 	for _, t := range s.Transects {
@@ -150,11 +178,16 @@ func (s *ReefCheckSurveySubmission) validateTabletEntry() error {
 				return bad("底質測點重複")
 			}
 			seen[key] = true
-			coral := p.SubstrateCode == "SC" || p.SubstrateCode == "HC" || strings.HasPrefix(p.SubstrateCode, "HC-")
-			if coral && p.HealthStatus == nil {
+			if s.Format == "reefcheck-web-v5" {
+				if err := ValidatePointRawInput(p.RawInputCode, p.SubstrateCode, morphology); err != nil {
+					return err
+				}
+			}
+			coral := IsCoralPoint(p.SubstrateCode)
+			if coral && p.HealthStatus == nil && (p.DiseaseStatus == nil || !*p.DiseaseStatus) {
 				return bad("珊瑚點缺少白化核對")
 			}
-			if morphology == "general" && strings.HasPrefix(p.SubstrateCode, "HC-") {
+			if morphology == "general" && (strings.HasPrefix(p.SubstrateCode, "HC-") || strings.HasPrefix(p.SubstrateCode, "SI(HC-")) {
 				return bad("未分類型態的手板不能填 a／b／c")
 			}
 			if p.SubstrateCode == "NA" {

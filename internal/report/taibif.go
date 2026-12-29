@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
-	"unicode"
+	"time"
 
 	"coast-monitoring/internal/service"
 )
@@ -17,33 +18,49 @@ func taiLine(d *eventData) ([]byte, error) {
 		return nil, err
 	}
 	s := b.sheets[0]
-	for i, header := range []string{"Site", "Site_en", "Date", "event_id", "Segment", "Distance_m", "Raw_Code", "Base_Substrate", "Morphology", "Under_Substrate", "Health_Status"} {
+	for i, header := range []string{"site", "site_en", "date", "event_id", "segment", "distance_m", "substrate_code\n\n(底層主類別)", "substrate\n\n(底層主類別)", "coral_morphology\n\n(型態)", "silt_underlying\n\n(被覆蓋底質)", "coral_health_status\n\n(白化/疾病)"} {
 		s.set(column(i+1)+"1", header)
 	}
 	e := d.detail.Event
+	id, err := exchangeID(e)
+	if err != nil {
+		return nil, err
+	}
+	points := append([]service.ReefDataPoint{}, d.line.Points...)
+	sort.Slice(points, func(i, j int) bool {
+		if points[i].Segment != points[j].Segment {
+			return points[i].Segment < points[j].Segment
+		}
+		return points[i].Position < points[j].Position
+	})
 	row := 2
-	for _, p := range d.line.Points {
+	for _, p := range points {
 		if p.Layer != "surface" {
 			continue
 		}
 		base, morph, under := substrate(p.Code)
-		if morph == "" {
-			morph = "NA"
-		}
-		if under == "" {
-			under = "None"
-		}
-		health := "NA"
-		if (base == "HC" || base == "SC" || under == "HC" || under == "SC") && p.IsBleached != nil {
-			if *p.IsBleached {
-				health = "Bleached"
-			} else {
-				health = "Normal"
+		health := ""
+		if service.IsCoralPoint(p.Code) {
+			health = "NA"
+			if p.DiseaseStatus != nil && *p.DiseaseStatus {
+				health = "Disease"
+			} else if p.HealthStatus != nil {
+				if *p.HealthStatus == service.HealthStatusBleached {
+					health = "Bleached"
+				} else if *p.HealthStatus == service.HealthStatusNotBleached {
+					health = "Normal"
+				}
+			} else if p.IsBleached != nil {
+				if *p.IsBleached {
+					health = "Bleached"
+				} else {
+					health = "Normal"
+				}
 			}
 		}
 		raw := taiRawCode(p)
 		s.copyStyle("C"+strconv.Itoa(row), "C2")
-		for i, v := range []any{e.SiteName, e.SiteEnglish, excelDate(e.SurveyDate), e.EventID, p.Segment, p.Position, raw, base, morph, under, health} {
+		for i, v := range []any{e.SiteName, e.SiteEnglish, excelDate(e.SurveyDate), id, p.Segment, p.Position, raw, base, morph, under, health} {
 			s.set(column(i+1)+strconv.Itoa(row), v)
 		}
 		row++
@@ -62,7 +79,7 @@ func taiRawCode(p service.ReefDataPoint) any {
 	if n, err := strconv.Atoi(code); err == nil {
 		return n
 	}
-	return inputToken(code)
+	return code
 }
 
 func taiSize(raw string) (string, string) {
@@ -98,14 +115,9 @@ func taiRecorders(t *service.ReefDataTransect) string {
 		if p.Role != "member" {
 			continue
 		}
-		r := []rune(strings.TrimSpace(p.NameZH))
-		// The exchange sample masks personal names. Do not fall back to account details.
-		if len(r) < 2 || !unicode.Is(unicode.Han, r[0]) {
+		name := strings.TrimSpace(p.NameZH)
+		if name == "" {
 			continue
-		}
-		name := string(r[0]) + "〇"
-		if len(r) > 2 {
-			name += string(r[len(r)-1])
 		}
 		out = append(out, name)
 	}
@@ -114,6 +126,16 @@ func taiRecorders(t *service.ReefDataTransect) string {
 
 func taiBelt(d *eventData, write func(string, []byte) error, base string) error {
 	e := d.detail.Event
+	parentID, err := exchangeID(e)
+	if err != nil {
+		return err
+	}
+	admin, ok := taiAdministration[e.SiteCode]
+	if !ok {
+		return fmt.Errorf("%w: %s 缺正式英文縣市／行政區對照", service.ErrValidation, e.SiteCode)
+	}
+	date, _ := time.Parse("2006-01-02", e.SurveyDate)
+	dateLabel := date.Format("1/2/2006")
 	_, _, lat, lon := metadata(d)
 	coord := func(v any) string {
 		if v == nil {
@@ -121,21 +143,21 @@ func taiBelt(d *eventData, write func(string, []byte) error, base string) error 
 		}
 		return fmt.Sprint(v)
 	}
-	dateTime := e.SurveyDate
+	dateTime := dateLabel
 	if excelTime(e.EventTime) != nil {
 		dateTime += " " + strings.ReplaceAll(e.EventTime, "-", ":")
 	}
 	events := [][]string{{"eventID", "eventDate", "samplingProtocol", "sampleSizeValue", "sampleSizeUnit", "countryCode", "decimalLatitude", "decimalLongitude", "geodeticDatum", "coordinateUncertaintyInMeters", "parentEventID", "verbatimDepth", "verbatimEventDate", "county", "municipality", "locality", "verbatimLocality", "eventRemarks"}}
-	occ := [][]string{{"occurrenceID", "eventID", "scientificName", "taxonRank", "vernacularName", "taxonRemarks", "basisOfRecord", "recordedBy", "individualCount", "lifeStage"}}
+	occ := [][]string{{"occurrenceID", "eventID", "scientificName", "kingdom", "phylum", "class", "order", "family", "taxonRank", "vernacularName", "taxonRemarks", "basisOfRecord", "recordedBy", "individualCount", "lifeStage"}}
 	mof := [][]string{{"eventID", "measurementID", "measurementType", "measurementValue", "measurementUnit", "measurementRemarks"}}
-	emof := [][]string{{"occurrenceID", "measurementID", "measurementType", "measurementValue", "measurementUnit"}}
+	emof := [][]string{{"eventID", "occurrenceID", "measurementID", "measurementType", "measurementValue", "measurementUnit"}}
 	for seg := 1; seg <= 4; seg++ {
-		eventID := fmt.Sprintf("%s_S%d", e.EventID, seg)
+		eventID := fmt.Sprintf("%s_%d", parentID, seg)
 		remark := fmt.Sprintf("segment %d", seg)
 		if d.invert != nil && d.invert.OtherDamageNote != "" {
 			remark += ", " + d.invert.OtherDamageNote
 		}
-		events = append(events, []string{eventID, e.SurveyDate, beltProtocol, "100", "square metre", "TW", coord(lat), coord(lon), "WGS84", "", e.EventID, fmt.Sprint(e.DepthM), dateTime, e.County, e.Location, e.SiteEnglish, e.SiteName, remark})
+		events = append(events, []string{eventID, dateLabel, beltProtocol, "100", "square metre", "TW", coord(lat), coord(lon), "WGS84", "", parentID, fmt.Sprint(e.DepthM), dateTime, admin[0], admin[1], e.SiteEnglish, e.SiteName, remark})
 		for _, t := range []*service.ReefDataTransect{d.fish, d.invert} {
 			if t == nil {
 				continue
@@ -146,7 +168,20 @@ func taiBelt(d *eventData, write func(string, []byte) error, base string) error 
 					continue
 				}
 				id := fmt.Sprintf("%s_OCC%d", eventID, r.ID)
-				info := taiTaxa[beltKey(r)]
+				key := beltKey(r)
+				if strings.EqualFold(strings.TrimSpace(r.NameEN), "Other") && r.Count == 0 {
+					continue
+				}
+				info := taiTaxa[key]
+				if key == "sweetlips_combined" {
+					for _, other := range t.Belt {
+						if other.Segment == r.Segment && beltKey(other) == "sweetlips_small" {
+							info = taiTaxa["sweetlips_large"]
+							break
+						}
+					}
+				}
+
 				if info.name == "" {
 					info.name = r.NameEN
 					if info.name == "" {
@@ -157,7 +192,15 @@ func taiBelt(d *eventData, write func(string, []byte) error, base string) error 
 				if observed(r.RecordStatus) {
 					count = strconv.Itoa(r.Count)
 				}
-				occ = append(occ, []string{id, eventID, info.scientific, info.rank, info.name, info.remarks, "HumanObservation", recorders, count, info.stage})
+				taxonomy, ok := taiTaxonomy[info.scientific]
+				if !ok {
+					return fmt.Errorf("%w: %s %s 缺正式分類對照", service.ErrValidation, e.EventID, r.NameEN)
+				}
+				recorder := recorders
+				if key == "sharks" || key == "turtles" || key == "mantas" {
+					recorder = ""
+				}
+				occ = append(occ, []string{id, eventID, info.scientific, taxonomy[0], taxonomy[1], taxonomy[2], taxonomy[3], taxonomy[4], info.rank, info.name, info.remarks, "HumanObservation", recorder, count, info.stage})
 				if count == "" || r.Count == 0 {
 					continue
 				}
@@ -171,7 +214,7 @@ func taiBelt(d *eventData, write func(string, []byte) error, base string) error 
 						kind = "shell length"
 					}
 					v, unit := taiSize(size)
-					emof = append(emof, []string{id, fmt.Sprintf("%s_MID%d", id, r.ID), kind, v, unit})
+					emof = append(emof, []string{eventID, id, fmt.Sprintf("%s_MID%d", id, r.ID), kind, v, unit})
 				}
 			}
 			for _, r := range t.Impacts {
@@ -187,9 +230,11 @@ func taiBelt(d *eventData, write func(string, []byte) error, base string) error 
 					}
 				}
 				unit := r.ValueType
-				if r.HasRawCount {
+				if r.SourceUnit == "count" || (r.SourceUnit == "" && r.HasRawCount) {
 					unit = "count"
-				} else if unit == "percent" {
+				} else if r.SourceUnit == "level" {
+					unit = "historical_level"
+				} else if unit == "percent" || r.SourceUnit == "percent" {
 					unit = "percentage"
 				}
 				value := ""
@@ -198,7 +243,7 @@ func taiBelt(d *eventData, write func(string, []byte) error, base string) error 
 				}
 				note := ""
 				if key == "damage_other" {
-					note = t.OtherDamageNote
+					note = "Other than damage caused by boat anchor and dynamite"
 				}
 				mof = append(mof, []string{eventID, fmt.Sprintf("%s_Impact_MID%d", eventID, r.ID), name, value, unit, note})
 			}

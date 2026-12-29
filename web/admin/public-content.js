@@ -1,3 +1,4 @@
+import { bindGeometryPreview } from "./geometry-preview.js"
 import {ACTIVITY_TYPES, activityType, activityFields, bindActivityFields, collectActivity} from './activity-fields.js'
 import { mountEventMerge } from "./event-merge.js"
 import { renderPublicationReview } from "./reef-publication-review.js"
@@ -358,7 +359,7 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
     const parts = [section("基本資料", basic)]
     if (kind === "settings") {
       const popup=d.intro_popup||{}
-      parts.push(section("首頁設定",field("article_limit","首頁最新消息顯示筆數",d.article_limit??7,"number",{help:"可設定 1–50 筆"})+field("popup_kicker","彈窗引題",popup.kicker)+field("popup_title","彈窗標題",popup.title)+textarea("popup_body","彈窗說明",popup.body)+textarea("popup_steps","操作提示（每行一項）",(popup.steps||[]).join("\n"))+field("popup_button_label","開始按鈕文字",popup.button_label)))
+      parts.push(section("首頁設定",field("fundraising_registration","公益勸募字號",d.fundraising_registration??"","text",{wide:true,help:"完整年度及文號；清空後公開頁不顯示。"})+field("article_limit","首頁最新消息顯示筆數",d.article_limit??7,"number",{help:"可設定 1–50 筆"})+field("popup_kicker","彈窗引題",popup.kicker)+field("popup_title","彈窗標題",popup.title)+textarea("popup_body","彈窗說明",popup.body)+textarea("popup_steps","操作提示（每行一項）",(popup.steps||[]).join("\n"))+field("popup_button_label","開始按鈕文字",popup.button_label)))
     }
     if (kind === "article") parts.push(section("文章資訊", select("category","文章分類",[["news","最新消息"],["observation_report","調查報告"]],d.category||"news") + field("external_url", "文章外部網址", d.external_url, "url", { wide: true }) + field("image_url", "縮圖網址", d.image_url, "url", { wide: true }) + field("date", "發布日期", d.date, "date") + field("survey_date", "調查日期", d.survey_date, "date", {help:"實際調查日期，未知可留白；與文章發布日期分開記錄。"})))
     if (kind === "activity") parts.push(activityFields(d,s.sites,s.locations))
@@ -366,7 +367,11 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
       parts.push(section("樣點", select("site_id", kind === "chart" ? "樣點（共用圖表可留空）" : "樣點", siteOptions, String(item?.site_id || ""), { wide: true })))
     }
     if (kind === "profile") parts.push(section("報告與圖片", field("report_url", "最新報告網址", d.report_url, "url", { wide: true }) + field("image_url", "圖片網址", d.image_url, "url", { wide: true }) + field("date", "報告日期", d.date, "date")))
-    if (kind === "annotation") parts.push(section("事件", field("date", "事件日期", d.date, "date") + field("source_url", "查證來源網址", d.source_url, "url", { wide: true })))
+    if (kind === "annotation") {
+      parts.push(section("環境事件", select("event_type","類型",[["typhoon","颱風"],["heat_bleaching","高溫白化"],["cold","寒害"],["unconfirmed_bleaching","原因未確認白化"]],d.event_type||"unconfirmed_bleaching")+field("date","起始日期",d.date,"date")+field("end_date","結束日期",d.end_date||d.date,"date")+field("source_url","查證來源網址",d.source_url,"url",{wide:true})))
+      parts.push(`<fieldset><legend>影響樣點（可複選）</legend>${s.sites.map(site=>`<label><input type="checkbox" name="site_ids" value="${site.id}" ${(d.site_ids||[item?.site_id]).includes(site.id)?'checked':''}>${esc(site.name_zh)}</label>`).join('')}</fieldset>`)
+      parts.push(`<fieldset><legend>影響地點（可複選）</legend>${s.locations.map(l=>`<label><input type="checkbox" name="location_ids" value="${l.id}" ${(d.location_ids||[]).includes(l.id)?'checked':''}>${esc(l.name)}</label>`).join('')}</fieldset>`)
+    }
     if (kind === "chart") {
       parts.push(section("圖表設定",
         select("chart", "資料類型", CHART_TYPES, d.chart) +
@@ -378,10 +383,11 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
     }
     if (kind === "development") {
       parts.push(section("開發案資料",
-        field("county", "縣市", d.county) + field("authority", "主管機關", d.authority) +
+        field("county", "縣市", d.county) + field("authority", "主管機關", d.authority) + field("developer", "申請人／開發商", d.developer) +
         field("area_m2", "面積 m²", d.area_m2 ?? "", "number", { help: "未知請留空" }) + field("investment_ntd", "投資金額 NTD", d.investment_ntd ?? "", "number", { help: "未知請留空" }) +
         field("status", "正式程序狀態", d.status, "text", { help: "需人工查證", wide: true }) + field("source_url", "資料來源網址", d.source_url, "url", { wide: true }) +
         textarea("geometry", "點／面邊界（GeoJSON Geometry）", JSON.stringify(d.geometry || { type: "Point", coordinates: [] }, null, 2), 6, { help: "保留完整座標，不要簡化。", mono: true })))
+      parts.push(`<section class="pc-form-section"><h3>開發範圍預覽</h3><div data-geometry-preview style="height:320px;isolation:isolate"></div><p data-geometry-status role="status"></p></section>`)
       parts.push(`<section class="pc-form-section"><header><h3>事件時間軸</h3></header><div id="pc-timeline" class="pc-repeat-list">${(d.timeline || []).map(timelineRow).join("")}</div><button class="ghost-button" type="button" id="pc-add-timeline">＋ 新增時間軸事件</button></section>`)
       parts.push(`<section class="pc-form-section"><header><h3>圖片及授權</h3><p class="meta-line">圖片需確認有效並取得授權才會公開。</p></header><div id="pc-media" class="pc-repeat-list">${(d.media || []).map(mediaRow).join("")}</div><button class="ghost-button" type="button" id="pc-add-media">＋ 新增圖片</button></section>`)
     }
@@ -396,7 +402,7 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
     if (kind === "activity" && item?.entry_config_id && !item.data?.entry_enabled) entryCodes.delete(item.id)
     const entryCode = kind === "activity" ? entryCodes.get(item?.id) : null
     if (["profile", "annotation", "chart", "activity", "article"].includes(kind)) await ensureSites()
-    if(kind === "activity") await ensureLocations()
+    if(kind === "activity" || kind === "annotation") await ensureLocations()
     let dirty = false
     drawer.open({
       eyebrow: meta.title,
@@ -433,6 +439,7 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
         })
         const form = body.querySelector("#pc-edit-form")
         if(kind === "activity") bindActivityFields(form,s.sites)
+        if(kind === "development") bindGeometryPreview(form)
         form.addEventListener("input", () => { dirty = true })
         if (kind === "article") {
           const summary = form.elements.summary, counter = body.querySelector("#pc-summary-count")
@@ -478,7 +485,7 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
     const d = {}
     for (const [k, v] of f) {
       if (kind === "activity" && !["title","summary"].includes(k)) continue
-      if (["site_id", "site_ids", "publication_status", "geometry"].includes(k) || k.startsWith("t_") || k.startsWith("m_") || k.startsWith("popup_")) continue
+      if (["site_id", "site_ids", "location_ids", "publication_status", "geometry"].includes(k) || k.startsWith("t_") || k.startsWith("m_") || k.startsWith("popup_")) continue
       if (["area_m2", "investment_ntd", "year_from", "year_to", "article_limit"].includes(k)) { if (v !== "") d[k] = Number(v) }
       else if (k === "sort_order") d[k] = Number(v)
       else if (k === "entry_enabled") d[k] = v === "true"
@@ -503,6 +510,7 @@ export function createPublicContent({ apiFetch, drawer, notify, onEventChanged }
       d.media = [...form.querySelectorAll(".media-row")].map(el => ({ url: val(el, "m_url"), alt: val(el, "m_alt"), is_valid: val(el, "m_valid") === "true", license_confirmed: val(el, "m_licensed") === "true", is_published: val(el, "m_published") === "true" }))
     }
     if (kind === "activity") Object.assign(d,collectActivity(form,s.sites,s.locations))
+    if (kind === "annotation") {d.site_ids=f.getAll("site_ids").map(Number);d.location_ids=f.getAll("location_ids").map(Number)}
     if (kind === "settings") d.intro_popup={kicker:f.get("popup_kicker")||"",title:f.get("popup_title")||"",body:f.get("popup_body")||"",steps:String(f.get("popup_steps")||"").split("\n").filter(x=>x.trim()),button_label:f.get("popup_button_label")||""}
     if (kind === "chart") d.site_ids = f.getAll("site_ids").map(Number)
     return { data: d, siteID: f.get("site_id") ? Number(f.get("site_id")) : null, status: f.get("publication_status") || "draft" }

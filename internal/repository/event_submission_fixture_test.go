@@ -30,6 +30,11 @@ func mergeAndConfirmFixture(t *testing.T, ctx context.Context, repo ReefDataRepo
 		_, err = repo.db.Exec(ctx, `INSERT INTO users(id,email,name,role) VALUES($1,$2,'Review fixture','admin')`, u.ID, u.ID.String()+"@example.invalid")
 		must(err)
 	}
+	if len(review.IdentityCandidates) > 0 {
+		must(repo.ResolveEventIdentity(ctx, id, 0, review.Version, merger.ID.String()))
+		review, err = repo.MergeReview(ctx, id)
+		must(err)
+	}
 	resolutions := map[string]json.RawMessage{}
 	for _, f := range review.Fields {
 		if f.Conflict && !strings.HasSuffix(f.Path, "/recorders") {

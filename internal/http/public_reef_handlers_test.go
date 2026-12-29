@@ -131,7 +131,7 @@ func TestPublicStatisticsCompareAndCSVContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(rows) != 3 || len(rows[0]) != 25 {
+			if len(rows) != 3 || len(rows[0]) != 29 {
 				t.Fatalf("CSV dimensions: %v", rows)
 			}
 			index := map[string]int{}

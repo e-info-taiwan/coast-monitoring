@@ -12,6 +12,7 @@ import (
 )
 
 type xmlCell struct {
+ Formula string `xml:"f"`
 	Ref    string `xml:"r,attr"`
 	Type   string `xml:"t,attr"`
 	Text   string `xml:"is>t"`

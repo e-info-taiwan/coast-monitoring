@@ -17,42 +17,47 @@ type PublicContentInput struct {
 	Confirm bool        `json:"confirm"`
 }
 type ContentData struct {
-	SurveyDate           string            `json:"survey_date,omitempty"`
-	IntroPopup           *IntroPopup       `json:"intro_popup,omitempty"`
-	Category             string            `json:"category,omitempty"`
-	EntryEnabled         bool              `json:"entry_enabled,omitempty"`
-	ExpiresAt            *time.Time        `json:"expires_at,omitempty"`
-	ArticleLimit         *int              `json:"article_limit,omitempty"`
-	Title                string            `json:"title"`
-	Summary              string            `json:"summary,omitempty"`
-	ImageURL             string            `json:"image_url,omitempty"`
-	ExternalURL          string            `json:"external_url,omitempty"`
-	Date                 string            `json:"date,omitempty"`
-	SortOrder            int               `json:"sort_order"`
-	StartAt              string            `json:"start_at,omitempty"`
-	EndAt                string            `json:"end_at,omitempty"`
-	Location             string            `json:"location,omitempty"`
-	ReefLocationID       *int              `json:"reef_location_id,omitempty"`
-	RegistrationDeadline *time.Time        `json:"registration_deadline,omitempty"`
-	Recruitment          string            `json:"recruitment_type,omitempty"`
-	RegistrationURL      string            `json:"registration_url,omitempty"`
-	Status               string            `json:"status,omitempty"`
-	County               string            `json:"county,omitempty"`
-	Authority            string            `json:"authority,omitempty"`
-	Area                 *float64          `json:"area_m2,omitempty"`
-	Investment           *float64          `json:"investment_ntd,omitempty"`
-	SourceURL            string            `json:"source_url,omitempty"`
-	Geometry             json.RawMessage   `json:"geometry,omitempty"`
-	Timeline             []ContentTimeline `json:"timeline,omitempty"`
-	Media                []ContentMedia    `json:"media,omitempty"`
-	ReportURL            string            `json:"report_url,omitempty"`
-	Chart                string            `json:"chart,omitempty"`
-	SiteIDs              []int             `json:"site_ids,omitempty"`
-	Depths               []float64         `json:"depths_m,omitempty"`
-	Categories           []string          `json:"category_keys,omitempty"`
-	YearFrom             *int              `json:"year_from,omitempty"`
-	YearTo               *int              `json:"year_to,omitempty"`
-	Visible              bool              `json:"is_visible"`
+	Developer               string            `json:"developer,omitempty"`
+	FundraisingRegistration *string           `json:"fundraising_registration,omitempty"`
+	EventType               string            `json:"event_type,omitempty"`
+	EndDate                 string            `json:"end_date,omitempty"`
+	LocationIDs             []int             `json:"location_ids,omitempty"`
+	SurveyDate              string            `json:"survey_date,omitempty"`
+	IntroPopup              *IntroPopup       `json:"intro_popup,omitempty"`
+	Category                string            `json:"category,omitempty"`
+	EntryEnabled            bool              `json:"entry_enabled,omitempty"`
+	ExpiresAt               *time.Time        `json:"expires_at,omitempty"`
+	ArticleLimit            *int              `json:"article_limit,omitempty"`
+	Title                   string            `json:"title"`
+	Summary                 string            `json:"summary,omitempty"`
+	ImageURL                string            `json:"image_url,omitempty"`
+	ExternalURL             string            `json:"external_url,omitempty"`
+	Date                    string            `json:"date,omitempty"`
+	SortOrder               int               `json:"sort_order"`
+	StartAt                 string            `json:"start_at,omitempty"`
+	EndAt                   string            `json:"end_at,omitempty"`
+	Location                string            `json:"location,omitempty"`
+	ReefLocationID          *int              `json:"reef_location_id,omitempty"`
+	RegistrationDeadline    *time.Time        `json:"registration_deadline,omitempty"`
+	Recruitment             string            `json:"recruitment_type,omitempty"`
+	RegistrationURL         string            `json:"registration_url,omitempty"`
+	Status                  string            `json:"status,omitempty"`
+	County                  string            `json:"county,omitempty"`
+	Authority               string            `json:"authority,omitempty"`
+	Area                    *float64          `json:"area_m2,omitempty"`
+	Investment              *float64          `json:"investment_ntd,omitempty"`
+	SourceURL               string            `json:"source_url,omitempty"`
+	Geometry                json.RawMessage   `json:"geometry,omitempty"`
+	Timeline                []ContentTimeline `json:"timeline,omitempty"`
+	Media                   []ContentMedia    `json:"media,omitempty"`
+	ReportURL               string            `json:"report_url,omitempty"`
+	Chart                   string            `json:"chart,omitempty"`
+	SiteIDs                 []int             `json:"site_ids,omitempty"`
+	Depths                  []float64         `json:"depths_m,omitempty"`
+	Categories              []string          `json:"category_keys,omitempty"`
+	YearFrom                *int              `json:"year_from,omitempty"`
+	YearTo                  *int              `json:"year_to,omitempty"`
+	Visible                 bool              `json:"is_visible"`
 }
 type IntroPopup struct {
 	Kicker      string   `json:"kicker"`
@@ -107,6 +112,9 @@ func (c *PublicContentInput) Validate() error {
 	}
 	switch c.Kind {
 	case "settings":
+		if c.Data.FundraisingRegistration != nil && utf8.RuneCountInString(*c.Data.FundraisingRegistration) > 300 {
+			return bad("公益勸募字號最多 300 字")
+		}
 		if c.SiteID != nil {
 			return bad("首頁設定為全站設定，不可指定樣點")
 		}
@@ -210,11 +218,36 @@ func (c *PublicContentInput) Validate() error {
 			}
 		}
 	case "annotation":
-		if c.SiteID == nil || c.Data.SourceURL == "" {
+		if (c.SiteID == nil && len(c.Data.SiteIDs) == 0 && len(c.Data.LocationIDs) == 0) || c.Data.SourceURL == "" {
 			return bad("樣點事件需有樣點與來源")
 		}
 		if _, err := time.Parse("2006-01-02", c.Data.Date); err != nil {
 			return bad("事件日期無效")
+		}
+		if c.Data.EndDate == "" {
+			c.Data.EndDate = c.Data.Date
+		}
+		end, err := time.Parse("2006-01-02", c.Data.EndDate)
+		start, _ := time.Parse("2006-01-02", c.Data.Date)
+		if err != nil || end.Before(start) {
+			return bad("事件結束日期不得早於起始日期")
+		}
+		if c.Data.EventType == "" {
+			c.Data.EventType = "unconfirmed_bleaching"
+		}
+		switch c.Data.EventType {
+		case "typhoon", "heat_bleaching", "cold", "unconfirmed_bleaching":
+		default:
+			return bad("無效環境事件類型")
+		}
+		for _, ids := range [][]int{c.Data.SiteIDs, c.Data.LocationIDs} {
+			seen := map[int]bool{}
+			for _, id := range ids {
+				if id <= 0 || seen[id] {
+					return bad("影響範圍無效或重複")
+				}
+				seen[id] = true
+			}
 		}
 	case "profile":
 		if c.SiteID == nil {

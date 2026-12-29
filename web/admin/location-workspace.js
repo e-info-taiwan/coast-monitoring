@@ -47,3 +47,20 @@ export async function openLocationWorkspace({locationID, apiFetch, drawer, onSav
       void mountLocationCharts(body.querySelector('#location-charts'),locationID,apiFetch,(key,changed)=>{if(changed)dirty.add(key);else dirty.delete(key)})
     }})
 }
+
+export async function mountSiteCharts(holder,siteID,apiFetch,onDirty=()=>{}){
+ const names={substrate_cover:'底質覆蓋率',fish_density:'指標性魚類密度',grouper_size:'石斑尺寸',invert_density:'指標性無脊椎密度',clam_size:'硨磲貝尺寸',impact_level:'環境衝擊',coral_morphology:'硬珊瑚型態',fish_size:'魚類尺寸',live_coral_history:'歷年活珊瑚',algae_history:'歷年藻類',rare_history:'罕見生物'}
+ try{
+  const display=await apiFetch(`/admin/sites/${siteID}/display`)
+  const settings=display.effective_settings.filter(s=>names[s.chart_key])
+  holder.innerHTML=`<h3>本站圖表</h3><p>未設定時使用內建預設；隱藏不刪除觀測資料。</p>${settings.map(s=>`<form data-site-chart="${s.chart_key}"><label>${names[s.chart_key]} <select name="visible"><option value="true" ${s.is_visible?'selected':''}>顯示</option><option value="false" ${!s.is_visible?'selected':''}>隱藏</option></select></label><button class="tiny-button" type="submit">儲存</button><p role="status"></p></form>`).join('')}`
+  for(const form of holder.querySelectorAll('form')){
+   let setting=settings.find(s=>s.chart_key===form.dataset.siteChart)
+   form.onchange=()=>onDirty(`site:${setting.chart_key}`,setting.is_visible!==(form.elements.visible.value==='true'))
+   form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');button.disabled=true
+    try{setting=await apiFetch(`/admin/sites/${siteID}/charts`,{method:'PATCH',body:{...setting,is_visible:form.elements.visible.value==='true',publication_status:'published'}});form.onchange();form.querySelector('[role=status]').textContent='已儲存'}
+    catch(error){form.querySelector('[role=status]').textContent=error.message}finally{button.disabled=false}
+   }
+  }
+ }catch(error){holder.textContent=error.message}
+}

@@ -80,7 +80,7 @@ func (r ReefDataRepository) SaveContent(ctx context.Context, id int, in service.
 				return translateError(err)
 			}
 			var matches int
-			if err := db.QueryRow(ctx, `SELECT count(*) FROM site WHERE id=ANY($1::int[]) AND reef_location_id=$2`, in.Data.SiteIDs, *in.Data.ReefLocationID).Scan(&matches); err != nil {
+			if err := db.QueryRow(ctx, `SELECT count(*) FROM site s WHERE id=ANY($1::int[]) AND EXISTS(SELECT 1 FROM reef_location_site m WHERE m.site_id=s.id AND m.location_id=$2)`, in.Data.SiteIDs, *in.Data.ReefLocationID).Scan(&matches); err != nil {
 				return err
 			}
 			if matches != len(in.Data.SiteIDs) {

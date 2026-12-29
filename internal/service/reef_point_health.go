@@ -29,3 +29,11 @@ func (p *ReefCheckSubstratePointInput) normalizeHealthStatus() error {
 	}
 	return nil
 }
+
+func IsCoralPoint(code string) bool {
+	switch code {
+	case "HC", "HC-a", "HC-b", "HC-c", "SC", "SI(HC)", "SI(SC)", "SI(HC-a)", "SI(HC-b)", "SI(HC-c)":
+		return true
+	}
+	return false
+}

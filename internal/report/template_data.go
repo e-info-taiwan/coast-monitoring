@@ -16,6 +16,7 @@ type eventData struct {
 	values             map[string]segmentValues
 	line, fish, invert *service.ReefDataTransect
 	valid              [4]int
+	morphologyValid    [4]int
 	rawCounts          map[string][4]float64
 }
 
@@ -53,7 +54,24 @@ func (d *eventData) summary(key string) (total, mean, sd, se any) {
 			v = append(v, *n)
 		}
 	}
-	return stats(v)
+	total, mean, sd, se = stats(v)
+	if strings.HasPrefix(key, "line_") {
+		numerator, denominator := 0.0, 0.0
+		for i, n := range d.values[key] {
+			if n != nil {
+				weight := d.valid[i]
+				if strings.HasPrefix(key, "line_HC-") {
+					weight = d.morphologyValid[i]
+				}
+				numerator += *n * float64(weight)
+				denominator += float64(weight)
+			}
+		}
+		if denominator > 0 {
+			mean = numerator / denominator
+		}
+	}
+	return
 }
 func buildEventData(detail service.ReefDataDetail) *eventData {
 	d := &eventData{detail: detail, values: map[string]segmentValues{}, rawCounts: map[string][4]float64{}}
@@ -80,6 +98,11 @@ func buildEventData(detail service.ReefDataDetail) *eventData {
 					d.rawCounts[key] = a
 				}
 			}
+			mixed := false
+			for seg := 0; seg < 4; seg++ {
+				d.morphologyValid[seg] = int(d.rawCounts["HC-a"][seg] + d.rawCounts["HC-b"][seg] + d.rawCounts["HC-c"][seg])
+				mixed = mixed || d.rawCounts["HC"][seg] > 0
+			}
 			for _, key := range append(append([]string{}, substrateCodes...), "HC-a", "HC-b", "HC-c", "live_coral") {
 				for seg, n := range d.valid {
 					if n == 0 {
@@ -92,7 +115,17 @@ func buildEventData(detail service.ReefDataDetail) *eventData {
 							sum += counts[seg]
 						}
 					}
-					d.put("line_"+key, seg+1, num(sum/float64(n)*100))
+					den := n
+					if strings.HasPrefix(key, "HC-") {
+						if mixed {
+							continue
+						}
+						den = d.morphologyValid[seg]
+						if den == 0 {
+							continue
+						}
+					}
+					d.put("line_"+key, seg+1, num(sum/float64(den)*100))
 					d.put("count_"+key, seg+1, num(sum))
 				}
 			}
@@ -139,7 +172,9 @@ func buildEventData(detail service.ReefDataDetail) *eventData {
 				v = num(r.RawValue)
 			}
 			d.put(key, r.Segment, v)
-			if v != nil && (r.HasRawCount || r.ValueType == "count") {
+			if r.SourceUnit == "level" || (r.SourceUnit == "" && r.ValueType == "level") {
+				d.put(key+"_level", r.Segment, v)
+			} else if v != nil && (r.HasRawCount || r.ValueType == "count") {
 				level := 0.0
 				if *v == 1 {
 					level = 1
@@ -198,7 +233,7 @@ func beltKey(r service.ReefDataBelt) string {
 		return "butterfly_large"
 	}
 	if strings.Contains(name, "haemul") || strings.Contains(name, "sweetlip") || strings.Contains(zh, "石鱸") || strings.Contains(zh, "妞妞") {
-		if strings.Contains(name, "juv") || strings.Contains(zh, "妞妞") || strings.Contains(zh, "幼") || small {
+		if strings.Contains(size, "juv") || strings.Contains(name, "juv") || strings.Contains(zh, "妞妞") || strings.Contains(zh, "幼") || small {
 			return "sweetlips_small"
 		}
 		if size == "" {
@@ -529,7 +564,11 @@ func lineTemplate(d *eventData) ([]byte, error) {
 		helperRow := 86 + i
 		for seg, col := range []string{"B", "D", "F", "H"} {
 			v := value(d.values["line_"+code][seg])
-			s.formula(col+strconv.Itoa(helperRow), fmt.Sprintf(`IF(%s83>0,%s%d/%s83*100,"")`, col, col, sourceRow, col), v)
+			formula := fmt.Sprintf(`IF(%s83>0,%s%d/%s83*100,"")`, col, col, sourceRow, col)
+			if i >= 10 {
+				formula = fmt.Sprintf(`IF(SUM(B47,D47,F47,H47)>0,"",IFERROR(%s%d/SUM(%s57:%s59)*100,""))`, col, sourceRow, col, col)
+			}
+			s.formula(col+strconv.Itoa(helperRow), formula, v)
 		}
 	}
 	g := b.byName["GRAPHS"]
@@ -612,7 +651,7 @@ func lineTemplate(d *eventData) ([]byte, error) {
 	for i, code := range []string{"HC-a", "HC-b", "HC-c"} {
 		_, m, _, se := d.summary("line_" + code)
 		rr := fmt.Sprintf("DATA!B%d,DATA!D%d,DATA!F%d,DATA!H%d", 96+i, 96+i, 96+i, 96+i)
-		gm.formula("B"+strconv.Itoa(31+i), `IFERROR(AVERAGE(`+rr+`),"")`, m)
+		gm.formula("B"+strconv.Itoa(31+i), fmt.Sprintf(`IF(SUM(DATA!B47,DATA!D47,DATA!F47,DATA!H47)>0,"",IFERROR(SUM(DATA!B%d,DATA!D%d,DATA!F%d,DATA!H%d)/SUM(DATA!B57:B59,DATA!D57:D59,DATA!F57:F59,DATA!H57:H59)*100,""))`, 57+i, 57+i, 57+i, 57+i), m)
 		gm.formula("C"+strconv.Itoa(31+i), `IF(COUNT(`+rr+`)<2,"",STDEV(`+rr+`)/SQRT(COUNT(`+rr+`)))`, se)
 	}
 	gm.formula("B27", `IF(COUNT(B5:B25)=0,"",SUM(B5:B25))`, g.get("B16"))
@@ -650,7 +689,7 @@ func lineGraphCells(g *templateSheet, row int, code string, d *eventData) {
 	}
 	r := 86 + index
 	rr := fmt.Sprintf("DATA!B%d,DATA!D%d,DATA!F%d,DATA!H%d", r, r, r, r)
-	g.formula("B"+strconv.Itoa(row), `IFERROR(AVERAGE(`+rr+`),"")`, m)
+	g.formula("B"+strconv.Itoa(row), fmt.Sprintf(`IFERROR(SUM(DATA!B%d,DATA!D%d,DATA!F%d,DATA!H%d)/SUM(DATA!B83,DATA!D83,DATA!F83,DATA!H83)*100,"")`, 73+index, 73+index, 73+index, 73+index), m)
 	g.formula("C"+strconv.Itoa(row), `IF(COUNT(`+rr+`)<2,"",STDEV(`+rr+`)/SQRT(COUNT(`+rr+`)))`, se)
 }
 func fillLineExport(s *templateSheet, d *eventData) {
@@ -668,7 +707,8 @@ func fillLineExport(s *templateSheet, d *eventData) {
 			if p := d.values["line_"+code][seg]; p != nil {
 				v = *p / 100
 			}
-			s.set(column(9+i)+r, v)
+			source := []string{"B", "D", "F", "H"}[seg]
+			s.formula(column(9+i)+r, fmt.Sprintf(`IFERROR(DATA!%s%d/DATA!%s83,"")`, source, 73+i, source), v)
 		}
 	}
 	// Refresh the existing morphology/bleaching export block and metadata row.

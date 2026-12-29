@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"coast-monitoring/internal/service"
+	"encoding/csv"
 	"fmt"
 	"regexp"
 	"sort"
@@ -16,7 +17,7 @@ var fishSummaryKeys = []string{"butterfly_total", "sweetlips_total", "snapper_to
 var fishSizeKeys = []string{"butterfly_large", "butterfly_small", "sweetlips_large", "sweetlips_small", "snapper_large", "snapper_small", "parrot_large", "parrot_small", "grouper_large", "grouper_small"}
 var invertSummaryKeys = []string{"shrimp", "diadema", "echinothrix", "pencil", "collector", "cucumber", "crown", "clam_total", "triton", "lobster"}
 
-func summaryTemplate(data []*eventData) ([]byte, error) {
+func summaryPage(data, history []*eventData, allSelected []*eventData) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("%w: 沒有報告資料", service.ErrValidation)
 	}
@@ -24,17 +25,22 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var depths []float64
+	groups := []reportSeriesGroup{}
+	groupSeen := map[reportSeriesGroup]bool{}
 	for _, d := range data {
-		depth := d.detail.Event.DepthM
-		if !containsDepth(depths, depth) {
-			depths = append(depths, depth)
+		g := reportGroup(d)
+		if !groupSeen[g] {
+			groups = append(groups, g)
+			groupSeen[g] = true
 		}
 	}
-	sort.Float64s(depths)
-	if len(depths) > 2 {
-		return nil, fmt.Errorf("%w: Summary 範本每份可比較兩個深度，請下載 ZIP 套組", service.ErrValidation)
+	filtered := []*eventData{}
+	for _, d := range history {
+		if groupSeen[reportGroup(d)] {
+			filtered = append(filtered, d)
+		}
 	}
+	history = filtered
 	latest := data[len(data)-1].detail.Event.SurveyDate
 	sheetName := strings.ReplaceAll(latest, "-", "")
 	if len(sheetName) != 8 {
@@ -47,8 +53,8 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 		col := column(i + 2)
 		for _, row := range headings {
 			var v any
-			if i < len(depths) {
-				v = fmt.Sprintf("%gm", depths[i])
+			if i < len(data) {
+				v = comparisonLabel(data[i])
 			}
 			s.set(col+strconv.Itoa(row), v)
 		}
@@ -61,16 +67,7 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 		mean, se int
 		keys     []string
 	}{{2, 15, lineKeys}, {29, 34, []string{"line_HC-a", "line_HC-b", "line_HC-c"}}, {42, 55, fishSummaryKeys}, {69, 81, fishSizeKeys}, {94, 101, []string{"grouper_small", "grouper_30_40", "grouper_40_50", "grouper_50_60", "grouper_60"}}, {116, 128, invertSummaryKeys}, {141, 149, []string{"clam_small", "clam_10_20", "clam_20_30", "clam_30_40", "clam_40_50", "clam_50"}}, {162, 169, []string{"anchor_level", "dynamite_level", "damage_other_level", "fishnet_level", "trash_level"}}}
-	for i, depth := range depths {
-		var selected *eventData
-		for _, d := range data {
-			if d.detail.Event.DepthM == depth && d.detail.Event.SurveyDate == latest {
-				selected = d
-			}
-		}
-		if selected == nil {
-			continue
-		}
+	for i, selected := range data {
 		for _, block := range blocks {
 			for j, key := range block.keys {
 				_, m, _, se := selected.summary(key)
@@ -83,15 +80,21 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	}
 	s.set("A126", "長刺海膽（魔鬼＋刺棘）")
 	s.set("A138", "長刺海膽（魔鬼＋刺棘） SE")
-	for i, depth := range depths {
-		for _, d := range data {
-			if d.detail.Event.DepthM == depth && d.detail.Event.SurveyDate == latest {
-				_, m, _, se := d.summary("long_spined")
-				s.set(column(i+2)+"126", m)
-				s.set(column(i+2)+"138", se)
-			}
-		}
+	for i, d := range data {
+		_, m, _, se := d.summary("long_spined")
+		s.set(column(i+2)+"126", m)
+		s.set(column(i+2)+"138", se)
 	}
+	for i := range data {
+		col := column(i + 2)
+		s.formula(col+"12", fmt.Sprintf(`IF(COUNT(%s2:%s3)=2,SUM(%s2:%s3),"")`, col, col, col, col), s.get(col+"12"))
+	}
+	// The first comparison sheet carries the complete selection, including later pages.
+	for i, d := range allSelected {
+		s.set("E"+strconv.Itoa(190+i), comparisonLabel(d))
+		s.set("F"+strconv.Itoa(190+i), d.detail.Event.EventID)
+	}
+
 	p := "xl/charts/chart3.xml"
 	raw := string(b.parts[p])
 	raw = strings.ReplaceAll(raw, "$125", "$126")
@@ -101,9 +104,9 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	var slots []string
 	slotDates := map[string]string{}
 	slotCounts := map[string]int{}
-	byDepth := map[float64]map[string]*eventData{}
-	for _, d := range data {
-		depth := d.detail.Event.DepthM
+	byDepth := map[reportSeriesGroup]map[string]*eventData{}
+	for _, d := range history {
+		depth := reportGroup(d)
 		if byDepth[depth] == nil {
 			byDepth[depth] = map[string]*eventData{}
 		}
@@ -124,7 +127,7 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	sort.Strings(slots)
 	fill := func(name string, headers, meanRows, seRows []int, keys []string, startCol int) {
 		ws := b.byName[name]
-		for i, depth := range depths {
+		for i, depth := range groups {
 			for colIndex, key := range slots {
 				col := column(startCol + colIndex)
 				header := excelDate(slotDates[key])
@@ -148,7 +151,7 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 					ws.copyStyle(ref, column(startCol)+strconv.Itoa(seRows[i]+j))
 				}
 			}
-			label := fmt.Sprintf("%gm", depth)
+			label := depth.label()
 			for _, row := range []int{headers[i], seRows[i] - 1} {
 				ws.set("A"+strconv.Itoa(row), label)
 			}
@@ -157,23 +160,26 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	fill("Summary (line)", []int{1, 74}, []int{2, 75}, []int{18, 88}, lineKeys[:10], 3)
 	// Live coral and its comparison series use the common timeline.
 	line := b.byName["Summary (line)"]
-	for i, depth := range depths {
+	for i, depth := range groups {
 		for j, key := range slots {
 			d := byDepth[depth][key]
 			var m any
 			if d != nil {
 				_, m, _, _ = d.summary("line_live_coral")
 			}
-			line.set(column(j+3)+strconv.Itoa([]int{12, 85}[i]), m)
+			col := column(j + 3)
+			row := []int{12, 85}[i]
+			first := []int{2, 75}[i]
+			line.formula(col+strconv.Itoa(row), fmt.Sprintf(`IF(COUNT(%s%d:%s%d)=2,SUM(%s%d:%s%d),"")`, col, first, col, first+1, col, first, col, first+1), m)
 			if i == 1 {
-				line.set(column(j+3)+"15", m)
+				line.formula(column(j+3)+"15", fmt.Sprintf(`IF(ISNUMBER(%s85),%s85,"")`, column(j+3), column(j+3)), m)
 			}
 			line.set(column(j+3)+"13", 25)
 			line.set(column(j+3)+"14", 50)
 		}
 	}
-	if len(depths) > 1 {
-		line.set("B15", fmt.Sprintf("%gm", depths[1]))
+	if len(groups) > 1 {
+		line.set("B15", groups[1].label())
 	} else {
 		line.set("B15", nil)
 	}
@@ -182,9 +188,9 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	fill("Summary (Invertebrates)", []int{1, 67}, []int{2, 68}, []int{15, 81}, invertSummaryKeys, 3)
 	fill("Impacts", []int{1, 51}, []int{2, 52}, []int{10, 60}, []string{"anchor_level", "dynamite_level", "damage_other_level", "fishnet_level", "trash_level"}, 2)
 	for _, name := range []string{"Summary (fish)", "Summary (fish size)"} {
-		b.byName[name].set("B1", fmt.Sprintf("%gm", depths[0]))
+		b.byName[name].set("B1", groups[0].label())
 	}
-	if len(depths) < 2 {
+	if len(groups) < 2 {
 		for name, refs := range map[string][]string{"Summary (line)": {"A74", "A87"}, "Summary (fish)": {"A68", "A80"}, "Summary (fish size)": {"A68", "A80"}, "Summary (Invertebrates)": {"A67", "A80"}, "Impacts": {"A51", "A59"}} {
 			for _, ref := range refs {
 				b.byName[name].set(ref, nil)
@@ -193,7 +199,7 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	}
 	// The correlation helper is also refreshed; no example values may remain.
 	line.set("B145", "硬珊瑚與魔鬼海膽")
-	for i, depth := range depths {
+	for i, depth := range groups {
 		for j, key := range slots {
 			d := byDepth[depth][key]
 			var hc, diadema any
@@ -204,8 +210,8 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 			line.set(column(j+3)+strconv.Itoa(146+i), hc)
 			line.set(column(j+3)+strconv.Itoa(148+i), diadema)
 		}
-		line.set("B"+strconv.Itoa(146+i), fmt.Sprintf("%gm HC", depth))
-		line.set("B"+strconv.Itoa(148+i), fmt.Sprintf("%gm 魔鬼海膽", depth))
+		line.set("B"+strconv.Itoa(146+i), depth.label()+" HC")
+		line.set("B"+strconv.Itoa(148+i), depth.label()+" 魔鬼海膽")
 	}
 	// Refresh chart range endpoints, including SE ranges. They had different lengths in the example.
 	horizontal := regexp.MustCompile(`(\$?)([A-Z]+)(\$?[0-9]+):(\$?)([A-Z]+)(\$?[0-9]+)`)
@@ -274,7 +280,10 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 	}
 	title := data[0].detail.Event.SiteName + " " + latest
 	b.titles(title, map[int]string{1: "底質覆蓋率", 2: "指標性魚類族群密度", 3: "指標性無脊椎族群密度", 4: "石斑魚尺寸分布", 5: "硨磲貝尺寸分布", 6: "環境衝擊程度", 7: "魚類尺寸分布", 8: "硬珊瑚型態佔比"})
-	historyTitle := data[0].detail.Event.SiteName + " " + data[0].detail.Event.SurveyDate + "～" + latest
+	historyTitle := "歷年調查"
+	if len(history) > 0 {
+		historyTitle += " " + history[0].detail.Event.SurveyDate + "～" + history[len(history)-1].detail.Event.SurveyDate
+	}
 	b.titles(historyTitle, map[int]string{9: "歷年底質覆蓋率", 10: "歷年底質覆蓋率", 11: "歷年活珊瑚覆蓋率", 12: "硬珊瑚與魔鬼海膽", 17: "歷年魚類密度", 18: "歷年魚類密度", 19: "魚類密度比較", 24: "歷年魚類尺寸", 25: "歷年魚類尺寸", 26: "魚類尺寸比較", 27: "歷年無脊椎密度", 28: "歷年無脊椎密度", 29: "歷年環境衝擊", 30: "歷年環境衝擊"})
 	labels := map[int]string{9: "歷年底質覆蓋率", 10: "歷年底質覆蓋率", 17: "歷年魚類密度", 18: "歷年魚類密度", 19: "魚類密度比較", 24: "歷年魚類尺寸", 25: "歷年魚類尺寸", 26: "魚類尺寸比較", 27: "歷年無脊椎密度", 28: "歷年無脊椎密度", 29: "歷年環境衝擊", 30: "歷年環境衝擊"}
 	for _, n := range []int{9, 10, 17, 18, 19, 24, 25, 26, 27, 28, 29, 30} {
@@ -285,8 +294,8 @@ func summaryTemplate(data []*eventData) ([]byte, error) {
 			}
 		}
 		depthLabel := "未選取深度"
-		if index < len(depths) {
-			depthLabel = fmt.Sprintf("%gm", depths[index])
+		if index < len(groups) {
+			depthLabel = groups[index].label()
 		}
 		b.title(fmt.Sprintf("xl/charts/chart%d.xml", n), historyTitle+" · "+depthLabel+" · "+labels[n])
 	}
@@ -303,18 +312,16 @@ func containsDepth(values []float64, v float64) bool {
 
 // TemplateWorkbook exposes the reference workbooks individually, preserving their sheet names.
 func TemplateWorkbook(details []service.ReefDataDetail, kind string) ([]byte, error) {
+	return TemplateWorkbookWithHistory(details, details, kind)
+}
+func TemplateWorkbookWithHistory(details, history []service.ReefDataDetail, kind string) ([]byte, error) {
 	data := sortedEvents(details)
 	switch kind {
 	case "summary":
 		if len(data) == 0 {
 			return nil, fmt.Errorf("%w: 沒有報告資料", service.ErrValidation)
 		}
-		for _, d := range data {
-			if d.detail.Event.SiteID != data[0].detail.Event.SiteID {
-				return nil, fmt.Errorf("%w: 多樣點請下載 ZIP 套組", service.ErrValidation)
-			}
-		}
-		return summaryTemplate(data)
+		return summaryTemplateWithHistory(data, sortedEvents(history))
 	case "line", "belt", "site", "detail-line", "detail-belt":
 		if len(data) != 1 {
 			return nil, fmt.Errorf("%w: 逐次範本需指定單一場次", service.ErrValidation)
@@ -356,11 +363,41 @@ func TemplateArchive(details []service.ReefDataDetail) ([]byte, error) {
 
 // FormatArchive generates the selected recipient’s files from the same saved event details.
 func FormatArchive(details []service.ReefDataDetail, format string) ([]byte, error) {
+	return FormatArchiveWithHistory(details, details, format)
+}
+func FormatArchiveWithHistory(details, history []service.ReefDataDetail, format string) ([]byte, error) {
 	if format != "" && format != "headquarters" && format != "taibif" && format != "internal" {
 		return nil, fmt.Errorf("%w: 無效報表格式", service.ErrValidation)
 	}
 
 	data := sortedEvents(details)
+	exchangeSeen := map[string]bool{}
+	if format == "taibif" {
+		for _, d := range data {
+			id, err := exchangeID(d.detail.Event)
+			if err != nil {
+				return nil, err
+			}
+			if exchangeSeen[id] {
+				return nil, fmt.Errorf("%w: 交換 ID 重複 %s，請核對氣瓶", service.ErrValidation, id)
+			}
+			exchangeSeen[id] = true
+		}
+	}
+	csvRows := map[string][][]string{}
+	collectCSV := func(name string, body []byte) error {
+		rows, err := csv.NewReader(bytes.NewReader(body)).ReadAll()
+		if err != nil {
+			return err
+		}
+		key := name[strings.LastIndex(name, "_")+1:]
+		if len(csvRows[key]) == 0 {
+			csvRows[key] = rows
+		} else {
+			csvRows[key] = append(csvRows[key], rows[1:]...)
+		}
+		return nil
+	}
 	var out bytes.Buffer
 	z := zip.NewWriter(&out)
 	generatedAt := time.Now().UTC()
@@ -372,16 +409,9 @@ func FormatArchive(details []service.ReefDataDetail, format string) ([]byte, err
 		_, e = w.Write(data)
 		return e
 	}
-	groups := map[int][]*eventData{}
-	var siteIDs []int
 	for _, d := range data {
 		e := d.detail.Event
-		if format == "" || format == "internal" {
-			if _, ok := groups[e.SiteID]; !ok {
-				siteIDs = append(siteIDs, e.SiteID)
-			}
-			groups[e.SiteID] = append(groups[e.SiteID], d)
-		}
+
 		base := safeReportName(fmt.Sprintf("%s_%s_%s_%gm_%d", e.SiteName, e.SurveyDate, e.EventTime, e.DepthM, e.ID))
 		workbook := func(suffix string, generate func(*eventData) ([]byte, error)) error {
 			raw, err := generate(d)
@@ -398,7 +428,7 @@ func FormatArchive(details []service.ReefDataDetail, format string) ([]byte, err
 				}
 			}
 			if d.fish != nil || d.invert != nil {
-				if err := taiBelt(d, write, base); err != nil {
+				if err := taiBelt(d, collectCSV, base); err != nil {
 					return nil, err
 				}
 			}
@@ -432,43 +462,53 @@ func FormatArchive(details []service.ReefDataDetail, format string) ([]byte, err
 			}
 		}
 	}
-	sort.Ints(siteIDs)
-	for _, id := range siteIDs {
-		events := groups[id]
-		var depths []float64
-		for _, d := range events {
-			if !containsDepth(depths, d.detail.Event.DepthM) {
-				depths = append(depths, d.detail.Event.DepthM)
-			}
+	for _, name := range []string{"Event-Core.csv", "Occurance.csv", "MoF.csv", "eMoF.csv"} {
+		rows := csvRows[name]
+		if len(rows) == 0 {
+			continue
 		}
-		sort.Float64s(depths)
-		for start := 0; start < len(depths); start += 2 {
-			end := start + 2
-			if end > len(depths) {
-				end = len(depths)
+		keyColumn := 0
+		if name == "MoF.csv" {
+			keyColumn = 1
+		}
+		if name == "eMoF.csv" {
+			keyColumn = 2
+		}
+		seen := map[string]bool{}
+		for _, row := range rows[1:] {
+			id := row[keyColumn]
+			if id == "" || seen[id] {
+				return nil, fmt.Errorf("%w: %s 識別碼重複或空白：%s", service.ErrValidation, name, id)
 			}
-			pair := depths[start:end]
-			var subset []*eventData
-			for _, d := range events {
-				if containsDepth(pair, d.detail.Event.DepthM) {
-					subset = append(subset, d)
-				}
-			}
-			raw, err := summaryTemplate(subset)
-			if err != nil {
-				return nil, err
-			}
-			name := safeReportName(fmt.Sprintf("%s_%d_Summary_%gm", events[0].detail.Event.SiteName, id, pair[0]))
-			if len(pair) > 1 {
-				name += fmt.Sprintf("_%gm", pair[1])
-			}
-			if err = write(name+".xlsx", raw); err != nil {
+			seen[id] = true
+		}
+		var buf bytes.Buffer
+		writer := csv.NewWriter(&buf)
+		writer.UseCRLF = true
+		if err := writer.WriteAll(rows); err != nil {
+			return nil, err
+		}
+		if err := write(name, buf.Bytes()); err != nil {
+			return nil, err
+		}
+	}
+	if format == "" || format == "internal" {
+		raw, err := summaryTemplateWithHistory(data, sortedEvents(history))
+		if err != nil {
+			return nil, err
+		}
+		if err = write("ReefCheck_Summary_Comparison.xlsx", raw); err != nil {
+			return nil, err
+		}
+		if format == "internal" {
+			if err = reportPNGs(data, sortedEvents(history), write); err != nil {
 				return nil, err
 			}
 		}
 	}
+
 	if format == "" {
-		if err := write("報告說明.txt", []byte("每場次包含 Site，依調查方法附 Line、Belt。Summary 使用本次選取場次，每份最多比較兩個深度。\n空白＝未記錄；0＝觀察到零。Line 表層以標準底質代碼呈現，NA 不列入覆蓋率分母。詳細資料可由單場次下載。\n")); err != nil {
+		if err := write("報告說明.txt", []byte("每場次包含 Site，依調查方法附 Line、Belt。Summary 比較本次所有選取場次，並帶入各樣點與深度完整已發布歷史；超過兩場分比較頁。\n空白＝未記錄；0＝觀察到零。Line 表層以標準底質代碼呈現，NA 不列入覆蓋率分母。詳細資料可由單場次下載。\n")); err != nil {
 			return nil, err
 		}
 	}

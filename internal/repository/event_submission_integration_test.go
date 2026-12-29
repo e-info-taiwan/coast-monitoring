@@ -35,7 +35,7 @@ func TestEventSubmissionMergeConfirmationPostgres(t *testing.T) {
 		}
 	}
 	var site int
-	must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Submission workflow fixture','SubmissionWorkflow','TEST-SubmissionWorkflow') RETURNING id`).Scan(&site))
+	must(tx.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code,is_approved) VALUES('Submission workflow fixture','SubmissionWorkflow','TEST-SubmissionWorkflow',true) RETURNING id`).Scan(&site))
 	admin := policy.User{Role: policy.RoleAdmin, Status: policy.StatusActive}
 	other := admin
 	must(tx.QueryRow(ctx, `INSERT INTO users(email,name,role) VALUES('merge-workflow@example.invalid','Merger','admin') RETURNING id`).Scan(&admin.ID))
@@ -255,7 +255,7 @@ func TestConcurrentSubmissionsShareEvent(t *testing.T) {
 	defer pool.Close()
 	repo := NewReefDataRepository(pool)
 	var site int
-	if err = pool.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code) VALUES('Concurrent submission fixture','ConcurrentSubmissionFixture','TEST-ConcurrentSubmissionFixture') RETURNING id`).Scan(&site); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO site(name_zh,name_en,site_code,is_approved) VALUES('Concurrent submission fixture','ConcurrentSubmissionFixture','TEST-ConcurrentSubmissionFixture',true) RETURNING id`).Scan(&site); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {

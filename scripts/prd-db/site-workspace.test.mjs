@@ -11,7 +11,7 @@ test("site areas save independently and unsaved changes retain leave guard", asy
   globalThis.FormData = dom.window.FormData
   const writes = []
   let guard
-  const sites = [{ id: 1, name_zh: "A", reef_location_id: 1, site_code: "TEST-A", is_active: true, cwa_station_source: "manual", cwa_station_id: "X" }]
+  const sites = [{ id: 1, name_zh: "A", reef_location_id: 1, reef_location_ids:[1], site_code: "TEST-A", is_active: true, cwa_station_source: "manual", cwa_station_id: "X" }]
   const display = {
     site_id: 1,
     effective_settings: [{ chart_key: "taxa_density", source: "default", is_visible: true }],
@@ -44,6 +44,7 @@ test("site areas save independently and unsaved changes retain leave guard", asy
         },
       },
     })
+    await new Promise(resolve=>setTimeout(resolve,0))
     const basic = body.querySelector('[data-form="basic"]'),
       content = body.querySelector('[data-form="content"]'),
       chart = body.querySelector('[data-location-chart="fish_density"]')
@@ -68,7 +69,7 @@ test("site areas save independently and unsaved changes retain leave guard", asy
     assert.equal(content.elements.summary.value, "unsaved public description")
     assert.equal(chart.elements.is_visible.value, "false")
     assert.equal(body.querySelector("#sw-add-group"),null)
-    assert.equal(basic.elements.reef_location_id.value,"1")
+    assert.equal(basic.querySelector('[name="reef_location_ids"]:checked').value,"1")
     assert.equal(guard(), false)
     await chart.onsubmit({ preventDefault() {} })
     assert.equal(writes.length, 2)

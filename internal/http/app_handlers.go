@@ -303,6 +303,9 @@ func (h *AppHandlers) ListPublicReefCheckSites(w http.ResponseWriter, r *http.Re
 		writeServiceError(w, err, "list reef check sites failed")
 		return
 	}
+	for i := range sites {
+		sites[i].HistoricalAliases = nil
+	}
 	writeJSON(w, http.StatusOK, sites)
 }
 
@@ -315,6 +318,17 @@ func (h *AppHandlers) GetPublicReefCheckConfig(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		writeServiceError(w, err, "get reef check config failed")
 		return
+	}
+	for i := range cfg.Sites {
+		cfg.Sites[i].HistoricalAliases = nil
+	}
+	if format := r.URL.Query().Get("format"); format != "" {
+		board, ok := cfg.EntryBoards[format]
+		if !ok {
+			writeError(w, 400, "未知記錄板版本")
+			return
+		}
+		cfg.EntryBoard = &board
 	}
 	writeJSON(w, http.StatusOK, cfg)
 }

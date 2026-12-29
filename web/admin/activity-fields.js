@@ -18,7 +18,7 @@ export function bindActivityFields(form,sites) {
  const e=form.elements,type=e.recruitment_type,place=e.reef_location_id
  const selected=()=>[...e.site_ids.selectedOptions].map(o=>Number(o.value))
  const renderSites=(initial=false)=>{
-  const chosen=selected(),matching=sites.filter(s=>String(s.reef_location_id)===place.value&&place.value)
+  const chosen=selected(),matching=sites.filter(s=>(s.reef_location_ids||[s.reef_location_id]).some(id=>String(id)===place.value)&&place.value)
   const rows=initial?[...matching,...sites.filter(s=>chosen.includes(s.id)&&!matching.includes(s))]:matching
   e.site_ids.innerHTML=rows.map(s=>`<option value="${s.id}" ${chosen.includes(s.id)?'selected':''}>${esc(s.name_zh)}${!matching.includes(s)?'（請重新選擇對應地點）':''}</option>`).join('')
   form.querySelector('#activity-site-help').textContent=!place.value?'請先選擇地點。':matching.length?'可按住 Command／Ctrl 選擇多個調查樣點。':'此地點尚無樣點，請先至「調查樣點」設定所屬地點。'
@@ -54,7 +54,7 @@ export function collectActivity(form,sites,locations) {
   if(!place)throw new Error('請選擇活動地點。')
   d.reef_location_id=place.id;d.location=place.name
   d.site_ids=[...e.site_ids.selectedOptions].map(o=>Number(o.value))
-  if(d.site_ids.some(id=>!sites.some(s=>s.id===id&&s.reef_location_id===place.id)))throw new Error('調查樣點必須屬於所選地點，請重新選擇。')
+  if(d.site_ids.some(id=>!sites.some(s=>s.id===id&&(s.reef_location_ids||[s.reef_location_id]).includes(place.id))))throw new Error('調查樣點必須屬於所選地點，請重新選擇。')
   d.entry_enabled=e.entry_enabled.value==='true'
   if(d.entry_enabled&&!d.site_ids.length)throw new Error('請至少選擇一個調查樣點，再啟用填報。')
   d.expires_at=time('expires_at','代碼失效')||`${d.end_at.slice(0,10)}T22:00:00+08:00`

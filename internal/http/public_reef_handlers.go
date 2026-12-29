@@ -67,9 +67,40 @@ func (h *PublicHandlers) Series(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, err := service.ParsePublicReefFilter(r.URL.Query())
+	if r.URL.Query().Get("charts") == "" && len(f.ChartKeys) == 0 && len(f.TaxonIDs) == 0 && f.TaxonGroup == "" && f.SizeClass == "" && f.FishSizeMode == "" && f.GroupID == 0 {
+		f.ChartKeys = service.PresentationChartKeys
+	}
 	if err != nil {
 		writeServiceError(w, err, "")
 		return
+	}
+	var page *service.ReefSeriesPage
+	if !strings.HasSuffix(r.URL.Path, ".csv") {
+		if pager, ok := h.Reef.(interface {
+			PublicSeriesPage(context.Context, int, service.PublicReefFilter, int) (service.ReefSeriesPage, error)
+		}); ok {
+			n := 0
+			if raw := r.URL.Query().Get("page"); raw != "" {
+				var e error
+				n, e = strconv.Atoi(raw)
+				if e != nil || n < 0 || n > 100000 {
+					writeError(w, 400, "無效頁碼")
+					return
+				}
+			}
+			p, e := pager.PublicSeriesPage(r.Context(), id, f, n)
+			if e != nil {
+				writePublicQueryError(w, e, "觀測分頁載入失敗")
+				return
+			}
+			page = &p
+			f.Depth = p.Depth
+			f.EventIDs = p.EventIDs
+			if len(p.EventIDs) == 0 {
+				writeJSON(w, 200, map[string]any{"site_id": id, "filters": f, "pagination": page, "series": []service.PublicReefSeries{}, "availability": false})
+				return
+			}
+		}
 	}
 	data, err := h.Reef.PublicSeries(r.Context(), id, f)
 	if err != nil {
@@ -80,7 +111,25 @@ func (h *PublicHandlers) Series(w http.ResponseWriter, r *http.Request) {
 		writeReefCSV(w, data)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"site_id": id, "filters": f, "series": data, "availability": len(data) > 0})
+	observations := []service.PublicObservationInfo{}
+	if store, ok := h.Reef.(interface {
+		PublicObservationInfo(context.Context, int, []string) ([]service.PublicObservationInfo, error)
+	}); ok {
+		ids := []string{}
+		seen := map[string]bool{}
+		for _, row := range data {
+			if !seen[row.EventID] {
+				ids = append(ids, row.EventID)
+				seen[row.EventID] = true
+			}
+		}
+		observations, err = store.PublicObservationInfo(r.Context(), id, ids)
+		if err != nil {
+			writePublicQueryError(w, err, "調查資訊載入失敗")
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"site_id": id, "filters": f, "pagination": page, "series": data, "availability": len(data) > 0, "observations": observations})
 }
 func (h *PublicHandlers) Compare(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -90,36 +139,33 @@ func (h *PublicHandlers) Compare(w http.ResponseWriter, r *http.Request) {
 	if !h.ready(w) {
 		return
 	}
-	ids := strings.Split(r.URL.Query().Get("site_ids"), ",")
-	if len(ids) != 2 || ids[0] == ids[1] {
-		writeError(w, 400, "比較需剛好兩個不同樣點")
-		return
-	}
-	first, e1 := strconv.Atoi(ids[0])
-	second, e2 := strconv.Atoi(ids[1])
-	if e1 != nil || e2 != nil || first <= 0 || second <= 0 || first == second {
-		writeError(w, 400, "比較需剛好兩個不同樣點")
+	selections, err := service.ParseReefComparison(r.URL.Query())
+	if err != nil {
+		writeServiceError(w, err, "")
 		return
 	}
 	f, err := service.ParsePublicReefFilter(r.URL.Query())
+	if r.URL.Query().Get("charts") == "" && len(f.ChartKeys) == 0 && len(f.TaxonIDs) == 0 && f.TaxonGroup == "" && f.SizeClass == "" && f.FishSizeMode == "" && f.GroupID == 0 {
+		f.ChartKeys = service.PresentationChartKeys
+	}
 	if err != nil {
 		writeServiceError(w, err, "")
 		return
 	}
 	results := []any{}
 	all := []service.PublicReefSeries{}
-	for _, v := range ids {
-		id, e := strconv.Atoi(v)
-		if e != nil || id <= 0 {
-			writeError(w, 400, "無效樣點")
-			return
+	for _, selection := range selections {
+		id := selection.SiteID
+		selectedFilter := f
+		if selection.Depth != nil {
+			selectedFilter.Depth = selection.Depth
 		}
-		data, e := h.Reef.PublicSeries(r.Context(), id, f)
+		data, e := h.Reef.PublicSeries(r.Context(), id, selectedFilter)
 		if e != nil {
 			writePublicQueryError(w, e, "比較載入失敗")
 			return
 		}
-		results = append(results, map[string]any{"site_id": id, "series": data, "availability": len(data) > 0})
+		results = append(results, map[string]any{"site_id": id, "depth_m": selectedFilter.Depth, "series": data, "availability": len(data) > 0})
 		all = append(all, data...)
 	}
 	if strings.HasSuffix(r.URL.Path, ".csv") {
@@ -134,7 +180,7 @@ func writeReefCSV(w http.ResponseWriter, data []service.PublicReefSeries) {
 	_, _ = w.Write([]byte{0xef, 0xbb, 0xbf})
 	c := csv.NewWriter(w)
 	defer c.Flush()
-	_ = c.Write([]string{"site_id", "site_name", "event_id", "survey_date", "event_time", "depth_m", "chart", "key", "name", "size_class", "fish_size_mode", "value", "unit", "total", "mean", "sd", "se", "n", "calculation_status", "missing_reason", "data_updated_at", "density_per_100m2", "unit_label", "taxon_id", "taxon_group"})
+	_ = c.Write([]string{"site_id", "site_name", "event_id", "survey_date", "event_time", "depth_m", "chart", "key", "name", "size_class", "fish_size_mode", "value", "unit", "total", "mean", "sd", "se", "n", "calculation_status", "missing_reason", "data_updated_at", "density_per_100m2", "unit_label", "taxon_id", "taxon_group", "chart_key", "activity_id", "activity_type", "method"})
 	num := func(v *float64) string {
 		if v == nil {
 			return ""
@@ -151,7 +197,11 @@ func writeReefCSV(w http.ResponseWriter, data []service.PublicReefSeries) {
 		if a.TaxonID != nil {
 			taxonID = strconv.Itoa(*a.TaxonID)
 		}
-		cells = append(cells, taxonID, a.TaxonGroup)
+		activityID := ""
+		if a.ActivityID != nil {
+			activityID = strconv.Itoa(*a.ActivityID)
+		}
+		cells = append(cells, taxonID, a.TaxonGroup, a.ChartKey, activityID, a.ActivityType, a.Method)
 		for i, v := range cells {
 			if len(v) > 0 && strings.ContainsAny(v[:1], "=+-@\t\r") {
 				cells[i] = "'" + v

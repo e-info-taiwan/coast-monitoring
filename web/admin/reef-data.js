@@ -181,7 +181,7 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         <label>調查方法<select name="method">${options(Object.entries(methods), s.method, "全部方法")}</select></label>
         <label>搜尋<input type="search" name="search" value="${esc(s.search)}" placeholder="樣點、縣市或場次編號"></label>
         <button class="primary-button">篩選</button>
-        <button type="button" class="tiny-button" id="rd-clear">清除</button>
+        <button type="button" class="tiny-button" id="rd-clear">清除</button><button type="button" class="tiny-button" id="rd-annual-backup">年度原始檔備份</button><span id="rd-backup-status" role="status"></span>
       </form>
       <p class="meta-line" role="status">符合 ${filtered.length} 個場次 · 第 ${s.page + 1} / ${pages} 頁</p>
       ${s.notice ? `<p id="rd-notice" role="status" class="rd-notice">${esc(s.notice)}</p>` : ""}
@@ -199,6 +199,21 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
         <button class="tiny-button" id="rd-next" ${s.page + 1 >= pages ? "disabled" : ""}>下一頁</button>
       </div>
     `
+    panel.querySelector("#rd-annual-backup").onclick=async()=>{
+      const button=panel.querySelector('#rd-annual-backup'),status=panel.querySelector('#rd-backup-status'),year=panel.querySelector('[name="year"]').value
+      if(!year){status.textContent='請先選擇年度。';return}
+      button.disabled=true
+      try{
+        const manifest=await apiFetch(`/admin/reef-check-data/backups/${year}`)
+        const batches=Math.max(1,Math.ceil(manifest.files.length/25))
+        for(let page=0;page<batches;page++){
+          status.textContent=`備份第 ${page+1}／${batches} 批；共 ${manifest.event_count} 場、${manifest.files.length} 檔、${(manifest.total_bytes/1048576).toFixed(1)} MB`
+          const blob=await apiFetch(`/admin/reef-check-data/backups/${year}/archive.zip?offset=${page*25}&version=${encodeURIComponent(manifest.version)}`,{responseType:'blob'})
+          const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`reef-originals-${year}-part-${page+1}.zip`;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000)
+        }
+        status.textContent=`已產生 ${batches} 批備份。${manifest.missing_originals.length} 筆尚未保存原始 Excel，詳見每批 manifest.json。若瀏覽器詢問，請允許多檔下載。`
+      }catch(error){status.textContent=`備份失敗：${error.message}；請重新下載完整批次。`}finally{button.disabled=false}
+    }
     panel.querySelector("#rd-filters").onsubmit = event => {
       event.preventDefault()
       const f = new FormData(event.currentTarget)

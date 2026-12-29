@@ -5,7 +5,20 @@ import (
 	"sort"
 )
 
-var ChartKeys = []string{"substrate_depth", "taxa_density", "rare_history", "live_coral_history", "impact_history", "bleaching_history"}
+var PresentationChartKeys = []string{"substrate_cover", "fish_density", "grouper_size", "invert_density", "clam_size", "impact_level", "coral_morphology", "fish_size", "live_coral_history", "algae_history", "rare_history"}
+
+func IsPresentationChart(key string) bool {
+	for _, v := range PresentationChartKeys {
+		if v == key {
+			return true
+		}
+	}
+	return false
+}
+
+var LegacyChartKeys = []string{"substrate_depth", "taxa_density", "rare_history", "live_coral_history", "impact_history", "bleaching_history"}
+
+var ChartKeys = append(append([]string{}, LegacyChartKeys...), "substrate_cover", "fish_density", "grouper_size", "invert_density", "clam_size", "impact_level", "coral_morphology", "fish_size", "algae_history")
 
 type ChartSetting struct {
 	ID           int      `json:"id"`

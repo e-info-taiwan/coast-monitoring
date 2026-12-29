@@ -10,6 +10,9 @@ import (
 )
 
 type PublicReefFilter struct {
+	ChartKeys    []string  `json:"chart_keys,omitempty"`
+	FromDate     string    `json:"from_date,omitempty"`
+	ToDate       string    `json:"to_date,omitempty"`
 	SiteID       int       `json:"site_id,omitempty"`
 	GroupID      int       `json:"group_id"`
 	BBox         []float64 `json:"bbox"`
@@ -44,6 +47,35 @@ func ParsePublicReefFilter(q url.Values) (PublicReefFilter, error) {
 				return bad()
 			}
 			*dst = n
+		}
+	}
+	if year := q.Get("year"); year != "" {
+		n, e := strconv.Atoi(year)
+		if e != nil || n < 1900 || n > 2100 {
+			return bad()
+		}
+		if (q.Get("from_year") != "" && f.FromYear != n) || (q.Get("to_year") != "" && f.ToYear != n) {
+			return bad()
+		}
+		f.FromYear, f.ToYear, f.YearRangeSet = n, n, true
+	}
+	f.FromDate, f.ToDate = q.Get("from_date"), q.Get("to_date")
+	for _, d := range []string{f.FromDate, f.ToDate} {
+		if d != "" {
+			if _, e := time.Parse("2006-01-02", d); e != nil {
+				return bad()
+			}
+		}
+	}
+	if f.FromDate != "" && f.ToDate != "" && f.FromDate > f.ToDate {
+		return bad()
+	}
+	if raw := q.Get("chart_keys"); raw != "" {
+		f.ChartKeys = strings.Split(raw, ",")
+		for _, k := range f.ChartKeys {
+			if !IsPresentationChart(k) {
+				return bad()
+			}
 		}
 	}
 	if f.FromYear > f.ToYear {
@@ -143,10 +175,15 @@ func ParsePublicReefFilter(q url.Values) (PublicReefFilter, error) {
 			return bad()
 		}
 	}
-	return f, nil
+if len(f.ChartKeys)>0&&(len(f.TaxonIDs)>0||f.TaxonGroup!=""||f.SizeClass!=""||f.FishSizeMode!=""||f.GroupID>0){return bad()}
+ return f, nil
 }
 
 type PublicReefSeries struct {
+	ChartKey        string   `json:"chart_key"`
+	ActivityID      *int     `json:"activity_id"`
+	ActivityType    string   `json:"activity_type"`
+	Method          string   `json:"method"`
 	TaxonID         *int     `json:"taxon_id"`
 	TaxonGroup      string   `json:"taxon_group"`
 	SiteID          int      `json:"site_id"`
@@ -188,7 +225,7 @@ type PublicContent struct {
 
 func ValidPublicUnit(s string) bool {
 	switch s {
-	case "percent", "individuals_per_100m2", "individuals_per_subsample", "count", "historical_level", "derived_level", "bleached_points":
+	case "impact_level", "percent", "individuals_per_100m2", "individuals_per_subsample", "count", "historical_level", "derived_level", "bleached_points":
 		return true
 	}
 	return false

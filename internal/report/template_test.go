@@ -12,7 +12,7 @@ import (
 )
 
 func templateFixture() service.ReefDataDetail {
-	e := service.ReefDataEvent{ID: 42, SiteID: 1, SiteName: "測試海岸", SiteEnglish: "Test Coast", SurveyDate: "2025-12-12", EventTime: "09:30", DepthM: 5, EventID: "Test_2025_12_12_0930_5"}
+	e := service.ReefDataEvent{ID: 42, SiteID: 1, SiteCode: "LD15", SiteName: "測試海岸", SiteEnglish: "Test Coast", SurveyDate: "2025-12-12", EventTime: "09:30", DepthM: 5, EventID: "Test_2025_12_12_0930_5"}
 	line := service.ReefDataTransect{Method: "line", CoralMorphology: "classified"}
 	hc := [4]int{2, 13, 9, 11}
 	for seg, n := range hc {
@@ -35,6 +35,15 @@ func templateFixture() service.ReefDataDetail {
 	for seg, n := range []int{12, 5, 5, 9} {
 		invert.Belt = append(invert.Belt, service.ReefDataBelt{Segment: seg + 1, TaxonID: 3, NameEN: "Diadema", Count: n}, service.ReefDataBelt{Segment: seg + 1, TaxonID: 4, NameEN: "Echinothrix", Count: 1})
 		invert.Impacts = append(invert.Impacts, service.ReefDataImpact{Segment: seg + 1, NameEN: "Trash: general", HasRawCount: true, ValueType: "count", RawValue: float64(seg)})
+	}
+	for i := range fish.Belt {
+		fish.Belt[i].ID = int64(i + 1)
+	}
+	for i := range invert.Belt {
+		invert.Belt[i].ID = int64(i + 100)
+	}
+	for i := range invert.Impacts {
+		invert.Impacts[i].ID = int64(i + 200)
 	}
 	return service.ReefDataDetail{Event: e, Transects: []service.ReefDataTransect{line, fish, invert}}
 }
@@ -166,7 +175,7 @@ func TestTemplateArchiveAndHistory(t *testing.T) {
 			summary++
 		}
 	}
-	if line != 3 || belt != 3 || site != 3 || summary != 2 {
+	if line != 3 || belt != 3 || site != 3 || summary != 1 {
 		t.Fatal("missing report files", line, belt, summary)
 	}
 	raw, err = TemplateWorkbook([]service.ReefDataDetail{a, b}, "summary")
@@ -178,8 +187,8 @@ func TestTemplateArchiveAndHistory(t *testing.T) {
 	if cells["C2"].Number != "21.875" || cells["D75"].Number != "21.875" {
 		t.Fatal("history not aligned by date")
 	}
-	if _, err = TemplateWorkbook([]service.ReefDataDetail{a, b, c}, "summary"); err == nil {
-		t.Fatal("third depth silently truncated")
+	if _, err = TemplateWorkbook([]service.ReefDataDetail{a, b, c}, "summary"); err != nil {
+		t.Fatal("third depth could not expand into comparison pages", err)
 	}
 }
 

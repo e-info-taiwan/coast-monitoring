@@ -21,6 +21,14 @@
 
 公開版本的時間戳在審核期間保持不變。重新發布後進入下一個 `submission_generation`，舊紀錄與稽核歷程仍保留，不會與下一次修改重複合併。新 submission 或草稿修改會重建本輪候選結果，但保留已記錄的第一、第二位核對者與核對時間；有衝突時清除候選結果，阻擋發布，保留原公開版本。直接修改已發布觀測、參與人員或刪除已發布場次的舊 API 會拒絕操作，導引使用草稿流程。
 
+## 2026-12-29：不同時間的氣瓶歸屬核對
+
+同一活動、樣點、日期及深度出現不同時間的新投稿時，建立 `reef_event_identity_review` 候選，不只憑時間自動認定為不同氣瓶。歸屬尚未確認時禁止發布。
+
+管理員透過 `POST /api/admin/reef-check-data/events/{id}/identity` 送出 `{version,target_event_id}`：target_event_id=0 確認分開；正數代表將未發布的來源整合至該候選。交易中重新檢查目標的樣點、日期、深度、活動及封存狀態，過期版本或歸屬改變回報衝突。
+
+整合保留所有原始投稿及來源氣瓶，以 `source_kind=identity_transfer`、`supersedes_id` 在目標建立本輪有效投稿的後繼紀錄，來源封存。舊輪次及已被取代的資料不重新加入候選。照片隨原始 payload 保留，原始 Excel 同時保留來源及目標關聯；年度備份可追查兩者。整合後仍須處理欄位衝突、完整性檢查及兩人核對。
+
 ## 既有草稿遷移
 
 Migration `000025_submission_revisions.sql` 會從既有 `publication_status='draft'` 場次的實際資料重建 submission，標記 `source_kind='migrated_draft'`，以唯一的 `migration_key` 防止重複遷移。已有本輪提交但仍有舊正式草稿明細的待審場次，也會保留該明細為獨立來源供比較。

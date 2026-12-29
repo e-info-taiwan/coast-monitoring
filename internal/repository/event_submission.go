@@ -33,9 +33,11 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			return e
 		}
 		var survey, id int
+		createdEvent := false
 		var name, english, eventID, siteCode string
 		var siteLatitude, siteLongitude *float64
-		if e = db.QueryRow(ctx, `SELECT name_zh,COALESCE(name_en,''),COALESCE(site_code,''),latitude,longitude FROM site WHERE id=$1 AND is_active`, sub.Event.SiteID).Scan(&name, &english, &siteCode, &siteLatitude, &siteLongitude); e != nil {
+		var defaults []byte
+		if e = db.QueryRow(ctx, `SELECT name_zh,COALESCE(name_en,''),COALESCE(site_code,''),latitude,longitude,site_defaults FROM site WHERE id=$1 AND is_active`, sub.Event.SiteID).Scan(&name, &english, &siteCode, &siteLatitude, &siteLongitude, &defaults); e != nil {
 			return translateError(e)
 		}
 		if sub.EntryMetadata.Latitude == nil && sub.EntryMetadata.Longitude == nil && siteLatitude != nil && siteLongitude != nil {
@@ -49,7 +51,7 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			tm = "na"
 		}
 		sub.Event.EventTime = tm
-		if _, e = db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, fmt.Sprintf("%d:%s:%s:%g", sub.Event.SiteID, sub.Event.SurveyDate, tm, sub.Event.DepthM)); e != nil {
+		if _, e = db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, fmt.Sprintf("%d:%s:%g", sub.Event.SiteID, sub.Event.SurveyDate, sub.Event.DepthM)); e != nil {
 			return e
 		}
 
@@ -79,6 +81,7 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 				return e
 			}
 			if id == 0 {
+				createdEvent = true
 				eventID, e = service.ReefEventID(siteCode, sub.Event.SurveyDate, tm, sub.Event.DepthM)
 				if e != nil {
 					return e
@@ -89,6 +92,31 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			}
 		}
 
+		if sub.EntryMetadata.SiteSnapshot == nil {
+			var stored []byte
+			if e = db.QueryRow(ctx, `SELECT site_snapshot FROM event WHERE id=$1`, id).Scan(&stored); e != nil {
+				return e
+			}
+			// An existing observation never inherits today's edited site defaults.
+			if len(stored) > 0 {
+				defaults = stored
+			} else {
+				var hasSource bool
+				if e = db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM event_submission WHERE event_id=$1) OR EXISTS(SELECT 1 FROM transect WHERE event_id=$2)`, id, eventID).Scan(&hasSource); e != nil {
+					return e
+				}
+				if hasSource {
+					defaults = nil
+				}
+			}
+			if len(defaults) > 0 {
+				var snapshot service.SiteDefaults
+				if e = json.Unmarshal(defaults, &snapshot); e != nil {
+					return e
+				}
+				sub.EntryMetadata.SiteSnapshot = &snapshot
+			}
+		}
 		if a != nil {
 			var activity *int
 			if e = db.QueryRow(ctx, `SELECT activity_id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&activity); e != nil {
@@ -129,7 +157,22 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 		if e = invalidateWorkingResult(ctx, db, id); e != nil {
 			return e
 		}
-		if e = autoMergeEvent(ctx, db, id); e != nil {
+		if createdEvent {
+			if _, e = db.Exec(ctx, `INSERT INTO reef_event_identity_review(event_id,candidate_event_id)
+ SELECT $1,e.id FROM event e JOIN survey v ON v.id=e.survey_id
+ WHERE e.id<>$1 AND v.site_id=$2 AND e.survey_date=$3 AND e.depth_m=$4
+ AND e.publication_status<>'archived' AND e.activity_id IS NOT DISTINCT FROM (SELECT activity_id FROM event WHERE id=$1)
+ ON CONFLICT DO NOTHING`, id, sub.Event.SiteID, sub.Event.SurveyDate, sub.Event.DepthM); e != nil {
+				return e
+			}
+		}
+		var identityPending bool
+		if e = db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM reef_event_identity_review WHERE (event_id=$1 OR candidate_event_id=$1) AND status='pending')`, id).Scan(&identityPending); e != nil {
+			return e
+		}
+		if identityPending {
+			result.Status = "identity_review"
+		} else if e = autoMergeEvent(ctx, db, id); e != nil {
 			return e
 		}
 		var publication, reviewStatus string
@@ -137,7 +180,11 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			return e
 		}
 
+		identityStatus := result.Status
 		result = service.ReefCheckSubmissionResult{SubmissionID: sid, EventDBID: id, EventID: eventID, SurveyDBID: survey, Status: "saved", ReviewStatus: reviewStatus, PublicationStatus: publication, ReceiptID: fmt.Sprintf("RC-S-%d", sid), SiteNameZH: name, SiteNameEN: english, SurveyDate: sub.Event.SurveyDate, EventTime: tm, DepthM: sub.Event.DepthM, SavedAt: time.Now().UTC().Format(time.RFC3339)}
+		if identityStatus != "" {
+			result.Status = identityStatus
+		}
 		for _, t := range sub.Transects {
 			result.Methods = append(result.Methods, t.Method)
 		}
@@ -151,6 +198,12 @@ func (r ReefDataRepository) MergeReview(ctx context.Context, id int) (out servic
 		return out, translateError(err)
 	}
 	if err = json.Unmarshal(raw, &out.Event); err != nil {
+		return
+	}
+	out.IdentityCandidates, err = jsonRows[service.EventIdentityCandidate](ctx, r.db, `SELECT jsonb_build_object('id',x.id,'event_id',x.event_id,'event_time',x.event_time,'publication_status',x.publication_status)
+ FROM reef_event_identity_review c JOIN event x ON x.id=CASE WHEN c.event_id=$1 THEN c.candidate_event_id ELSE c.event_id END
+ WHERE (c.event_id=$1 OR c.candidate_event_id=$1) AND c.status='pending' ORDER BY x.id`, id)
+	if err != nil {
 		return
 	}
 	out.Submissions, err = jsonRows[service.EventSubmission](ctx, r.db, `SELECT (to_jsonb(s)-'source_snapshot')||jsonb_build_object('created_at',s.created_at::text) FROM event_submission s WHERE event_id=$1 AND generation=(SELECT submission_generation FROM event WHERE id=$1) AND NOT EXISTS(SELECT 1 FROM event_submission n WHERE n.supersedes_id=s.id) ORDER BY id`, id)
