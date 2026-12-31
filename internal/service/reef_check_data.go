@@ -367,6 +367,7 @@ type ReefCheckEventInput struct {
 }
 
 type ReefCheckTransectInput struct {
+	EntryFormat       string   `json:"entry_format,omitempty"`
 	RKCNote           *string  `json:"rkc_bleaching_note,omitempty"`
 	OtherDamageNote   *string  `json:"other_damage_note,omitempty"`
 	FishSizeMode      string   `json:"fish_size_mode"`
@@ -476,7 +477,8 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 	bad := func(msg string) error { return fmt.Errorf("%w: %s", ErrValidation, msg) }
 	for i := range s.Transects {
 		t := &s.Transects[i]
-		if s.Format == "reefcheck-web-v4" || s.Format == "reefcheck-web-v5" {
+		if IsReefCheckWebFormat(s.Format) {
+			t.EntryFormat = s.Format
 			if t.FishSizeMode != "" && t.FishSizeMode != t.FishLengthMode {
 				return bad("魚類體長模式欄位不一致")
 			}
@@ -594,7 +596,7 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 			return bad("白化與疾病必須上傳 0–100 百分比")
 		}
 	}
-	if s.Format == "reefcheck-web-v4" || s.Format == "reefcheck-web-v5" {
+	if IsReefCheckWebFormat(s.Format) {
 		s.Status = "draft"
 		if err := s.validateObservations(); err != nil {
 			return err

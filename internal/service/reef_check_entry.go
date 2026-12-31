@@ -6,6 +6,11 @@ import (
 	"time"
 )
 
+// IsReefCheckWebFormat identifies formats that require the public activity contract.
+func IsReefCheckWebFormat(format string) bool {
+	return format == "reefcheck-web-v4" || format == "reefcheck-web-v5"
+}
+
 type ReefCheckEntryMetadata struct {
 	EndTime          string        `json:"end_time"`
 	DestructiveStorm *bool         `json:"destructive_storm"`

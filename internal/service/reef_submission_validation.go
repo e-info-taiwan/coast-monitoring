@@ -9,6 +9,11 @@ import (
 // imports must identify their source convention before interpreting numeric codes.
 func NormalizeEntrySubstrate(code string) string {
 	code = strings.ToUpper(strings.TrimSpace(code))
+	for _, shape := range []string{"a", "b", "c"} {
+		if code == "9"+strings.ToUpper(shape) || code == "SI(HC-"+strings.ToUpper(shape)+")" {
+			return "SI(HC-" + shape + ")"
+		}
+	}
 	aliases := map[string]string{"0": "OT", "10": "OT", "1": "HC", "2": "SC", "3": "RKC", "4": "NIA", "5": "SP", "6": "RC", "7": "RB", "8": "SD", "9": "SI", "A": "HC-a", "B": "HC-b", "C": "HC-c", "HC-A": "HC-a", "HC-B": "HC-b", "HC-C": "HC-c", "-": "NA", "SI(SI)": "SI"}
 	if c, ok := aliases[code]; ok {
 		return c
@@ -48,7 +53,7 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 		}
 	}
 	validCode := map[string]bool{"HC": true, "HC-a": true, "HC-b": true, "HC-c": true, "SC": true, "RKC": true, "NIA": true, "SP": true, "RC": true, "RB": true, "SD": true, "SI": true, "OT": true, "NA": true}
-	for _, c := range []string{"HC", "SC", "RKC", "NIA", "SP", "RC", "RB", "SD"} {
+	for _, c := range []string{"HC", "HC-a", "HC-b", "HC-c", "SC", "RKC", "NIA", "SP", "RC", "RB", "SD"} {
 		validCode["SI("+c+")"] = true
 	}
 	positions := map[string]bool{}
@@ -58,7 +63,7 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 	for i := range s.SubstratePoints {
 		p := &s.SubstratePoints[i]
 		p.SubstrateCode = NormalizeEntrySubstrate(p.SubstrateCode)
-		if strings.HasPrefix(p.SubstrateCode, "HC-") && !classified[p.TransectKey] {
+		if (strings.HasPrefix(p.SubstrateCode, "HC-") || strings.HasPrefix(p.SubstrateCode, "SI(HC-")) && !classified[p.TransectKey] {
 			return bad("未分類硬珊瑚型態時請使用 HC")
 		}
 		if keys[p.TransectKey] != "line" || p.Segment < 1 || p.Segment > 4 || !finite(p.PositionM) || p.PositionM < float64((p.Segment-1)*25) || p.PositionM > float64((p.Segment-1)*25)+19.5 || p.PositionM*2 != float64(int(p.PositionM*2)) || p.SubstrateLayer != "surface" || !validCode[p.SubstrateCode] {

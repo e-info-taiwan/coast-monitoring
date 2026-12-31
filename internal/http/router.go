@@ -169,6 +169,7 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Get("/content/{kind}", deps.PublicHandlers.Contents)
 		r.Get("/reef-check/entry-sites", deps.AppHandlers.ListPublicReefCheckSites)
 		r.With(newSubmissionLimiter()).Post("/reef-check/activities/verify", deps.AppHandlers.VerifyReefActivity)
+		r.With(newSubmissionLimiter()).Post("/reef-check/activities/events", deps.AppHandlers.VerifyReefActivity)
 		r.With(newSubmissionLimiter()).Post("/reef-check/handboard-photos", deps.AppHandlers.UploadReefHandboardPhoto)
 		r.With(newSubmissionLimiter()).Post("/reef-check/entry-environment", deps.AppHandlers.ReefEntryEnvironment)
 		r.Get("/reef-check/locations", deps.PublicHandlers.LocationCharts)

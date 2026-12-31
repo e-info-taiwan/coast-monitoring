@@ -92,6 +92,14 @@ func (r ReefDataRepository) SubmitSurvey(ctx context.Context, sub service.ReefCh
 			}
 		}
 
+		var archived bool
+		if e = db.QueryRow(ctx, `SELECT publication_status='archived' FROM event WHERE id=$1`, id).Scan(&archived); e != nil {
+			return e
+		}
+		if archived {
+			return fmt.Errorf("%w: 此氣瓶已封存，不能接續投稿", service.ErrConflict)
+		}
+
 		if sub.EntryMetadata.SiteSnapshot == nil {
 			var stored []byte
 			if e = db.QueryRow(ctx, `SELECT site_snapshot FROM event WHERE id=$1`, id).Scan(&stored); e != nil {

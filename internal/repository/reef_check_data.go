@@ -129,7 +129,7 @@ func (r ReefDataRepository) Transect(ctx context.Context, id int, lock bool) (se
 	}
 	var raw []byte
 	err := r.db.QueryRow(ctx, `WITH source AS (
- SELECT t.*, COALESCE(e.submission_snapshot @> '{"format":"reefcheck-web-v4","bleaching_mode":"point_marks"}',false) AS point_marks
+ SELECT t.*, COALESCE(e.submission_snapshot->>'bleaching_mode'='point_marks',false) AS point_marks
  FROM transect t JOIN event e ON e.event_id=t.event_id WHERE t.id=$1
  ), denominators AS (
  SELECT segment, count(*) FILTER (WHERE substrate_code IN ('HC','HC-a','HC-b','HC-c')) AS hc_points,
@@ -1553,8 +1553,8 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 			return service.ReefCheckSubmissionResult{}, err
 		}
 		methods = append(methods, t.Method)
-		if sub.Format == "reefcheck-web-v4" {
-			_, err = exec.Exec(ctx, `UPDATE transect SET coral_morphology=NULLIF($2,''),rkc_bleaching_note=NULLIF($3,''),other_damage_note=NULLIF($4,'') WHERE id=$1`, transectID, t.CoralMorphology, sub.RKCNote, sub.OtherDamageNote)
+		if service.IsReefCheckWebFormat(sub.Format) || (targetID > 0 && sub.Format == "reefcheck-review-v1") {
+			_, err = exec.Exec(ctx, `UPDATE transect SET coral_morphology=NULLIF($2,''),rkc_bleaching_note=NULLIF($3,''),other_damage_note=NULLIF($4,''),entry_format=NULLIF($5,'') WHERE id=$1`, transectID, t.CoralMorphology, sub.RKCNote, sub.OtherDamageNote, t.EntryFormat)
 			if err != nil {
 				return service.ReefCheckSubmissionResult{}, translateError(err)
 			}
@@ -1729,7 +1729,7 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 			}
 		}
 		// Named Other rows are local observations, not mandatory future catalog rows.
-		if sub.Format == "reefcheck-web-v4" && localRowID != "" && strings.HasPrefix(nameEN, "Other: ") && strings.TrimSpace(strings.TrimPrefix(nameEN, "Other: ")) != "" {
+		if (service.IsReefCheckWebFormat(sub.Format) || (targetID > 0 && sub.Format == "reefcheck-review-v1")) && localRowID != "" && strings.HasPrefix(nameEN, "Other: ") && strings.TrimSpace(strings.TrimPrefix(nameEN, "Other: ")) != "" {
 			var id int
 			if err := exec.QueryRow(ctx, `INSERT INTO taxon(taxon_group,name_zh,name_en,size_class,is_active) VALUES($1::taxon_group,$2,$3,NULLIF($4,''),false) ON CONFLICT(taxon_group,name_en,(COALESCE(size_class,''))) DO UPDATE SET name_en=EXCLUDED.name_en RETURNING id`, group, strings.TrimSpace(strings.TrimPrefix(nameEN, "Other: ")), nameEN, sizeClass).Scan(&id); err == nil {
 				taxa = append(taxa, taxonRecord{id: id, group: group, nameEN: nameEN, sizeClass: sizeClass})

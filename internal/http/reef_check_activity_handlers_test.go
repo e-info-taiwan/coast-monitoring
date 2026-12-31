@@ -25,6 +25,10 @@ func (f *activityFake) VerifyActivity(ctx context.Context, code string) (service
 	}
 	return service.ReefCheckActivity{ID: 1, Name: "活動", StartDate: "2026-10-14", EndDate: "2026-10-16", SiteIDs: []int{1}, Active: true, Code: "must-not-leak"}, nil
 }
+func (f *activityFake) VerifyActivityEntry(ctx context.Context, code string) (service.ReefActivityEntry, error) {
+	a, e := f.VerifyActivity(ctx, code)
+	return service.ReefActivityEntry{ReefCheckActivity: a, Events: []service.ReefActivityEntryEvent{}}, e
+}
 func (f *activityFake) ListActivities(context.Context) ([]service.ReefCheckActivity, error) {
 	return nil, nil
 }
@@ -82,5 +86,63 @@ func TestPublicEntryCannotBypassActivityWithLegacyFormat(t *testing.T) {
 	h.SubmitPublicReefCheckSurvey(rec, req)
 	if rec.Code != http.StatusBadRequest || fake.submittedSub.Format != "" {
 		t.Fatal("legacy format bypassed activity validation")
+	}
+}
+
+func TestV4V5SubmissionEntrypoints(t *testing.T) {
+	for _, format := range []string{"reefcheck-web-v4", "reefcheck-web-v5", "reefcheck-web-v6", "reefcheck-review-v1", ""} {
+		for _, scope := range []string{"public", "app"} {
+			t.Run(scope+"/"+format, func(t *testing.T) {
+				fake := &fakeAppReefDataService{}
+				auth := testAuthHandlers()
+				auth.Auth = &fakeHTTPAuthService{sessionUser: activeVolunteer()}
+				router := NewRouter(Dependencies{AuthHandlers: auth, AppHandlers: &AppHandlers{ReefData: fake}})
+				body := bytes.NewBufferString(`{"format":"` + format + `","activity_code":"RC-TEST"}`)
+				path := "/api/" + scope + "/reef-check/surveys"
+				req := httptest.NewRequest(http.MethodPost, path, body)
+				if scope == "app" {
+					req = appRequest(http.MethodPost, path, body)
+				}
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				accepted := format == "reefcheck-web-v4" || format == "reefcheck-web-v5"
+				if accepted && (rec.Code != http.StatusCreated || fake.submittedSub.Format != format) {
+					t.Fatalf("version gate rejected %s: %d %s", format, rec.Code, rec.Body)
+				}
+				if !accepted && (rec.Code != http.StatusBadRequest || fake.submittedSub.ActivityCode != "") {
+					t.Fatalf("unsupported format bypass: %d %s", rec.Code, rec.Body)
+				}
+			})
+		}
+	}
+}
+
+func TestActivityEventsRefreshRequiresValidCodeAndNoCache(t *testing.T) {
+	fake := &activityFake{}
+	router := NewRouter(Dependencies{AuthHandlers: testAuthHandlers(), AppHandlers: &AppHandlers{ReefData: fake}})
+	for _, invalid := range []bool{false, true} {
+		fake.invalid = invalid
+		req := httptest.NewRequest(http.MethodPost, "/api/public/reef-check/activities/events", bytes.NewBufferString(`{"code":"RC-INPUT"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		want := 200
+		if invalid {
+			want = 400
+		}
+		if rec.Code != want || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
+		}
+		if !invalid {
+			var out map[string]any
+			if e := json.Unmarshal(rec.Body.Bytes(), &out); e != nil {
+				t.Fatal(e)
+			}
+			if _, ok := out["events"].([]any); !ok {
+				t.Fatal("events must be array")
+			}
+			if _, ok := out["code"]; ok {
+				t.Fatal("code leaked")
+			}
+		}
 	}
 }

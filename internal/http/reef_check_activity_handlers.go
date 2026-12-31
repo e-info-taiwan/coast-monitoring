@@ -17,12 +17,17 @@ type activityStore interface {
 	ChangeActivity(context.Context, int, string, policy.User) (service.ReefCheckActivity, error)
 }
 
+type activityEntryStore interface {
+	VerifyActivityEntry(context.Context, string) (service.ReefActivityEntry, error)
+}
+
 func (h *AppHandlers) VerifyReefActivity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if h == nil {
 		writeError(w, http.StatusServiceUnavailable, "活動驗證未啟用")
 		return
 	}
-	store, ok := h.ReefData.(activityStore)
+	store, ok := h.ReefData.(activityEntryStore)
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, "活動驗證未啟用")
 		return
@@ -33,7 +38,7 @@ func (h *AppHandlers) VerifyReefActivity(w http.ResponseWriter, r *http.Request)
 	if !decodeAdminJSON(w, r, &input) {
 		return
 	}
-	a, err := store.VerifyActivity(r.Context(), input.Code)
+	a, err := store.VerifyActivityEntry(r.Context(), input.Code)
 	if err != nil {
 		writeServiceError(w, err, "活動驗證失敗")
 		return

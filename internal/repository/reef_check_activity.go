@@ -130,7 +130,7 @@ func (r ReefDataRepository) ChangeActivity(ctx context.Context, id int, action s
 
 // The database rechecks scope at submission time, not only when the UI verifies.
 func (r ReefDataRepository) checkActivityScope(ctx context.Context, sub service.ReefCheckSurveySubmission) (*service.ReefCheckActivity, error) {
-	if sub.Format != "reefcheck-web-v4" {
+	if !service.IsReefCheckWebFormat(sub.Format) {
 		return nil, nil
 	}
 	var locked int

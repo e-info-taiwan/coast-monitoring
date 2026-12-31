@@ -256,7 +256,7 @@ func (h *AppHandlers) SubmitAppReefCheckSurvey(w http.ResponseWriter, r *http.Re
 	if !decodeAdminJSON(w, r, &sub) {
 		return
 	}
-	if sub.Format != "reefcheck-web-v4" && actor.Role != policy.RoleAdmin {
+	if !service.IsReefCheckWebFormat(sub.Format) && actor.Role != policy.RoleAdmin {
 		writeError(w, http.StatusBadRequest, "請使用最新版填報頁，舊格式只供管理員處理歷史資料")
 		return
 	}
@@ -281,7 +281,7 @@ func (h *AppHandlers) SubmitPublicReefCheckSurvey(w http.ResponseWriter, r *http
 	if !decodeAdminJSON(w, r, &sub) {
 		return
 	}
-	if sub.Format != "reefcheck-web-v4" {
+	if !service.IsReefCheckWebFormat(sub.Format) {
 		writeError(w, http.StatusBadRequest, "請使用最新版填報頁並驗證活動代碼")
 		return
 	}

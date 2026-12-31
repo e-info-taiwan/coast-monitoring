@@ -140,11 +140,25 @@ func MergeFields(subs []EventSubmission) ([]MergeField, error) {
 				}
 			}
 			metadata["site_snapshot"] = snapshot
-			if points,ok:=object["substrate_points"].([]any);ok{for _,value:=range points{if point,ok:=value.(map[string]any);ok{if _,present:=point["disease_status"];!present{point["disease_status"]=nil};if _,present:=point["raw_input_code"];!present{point["raw_input_code"]=nil}}}}
- methods := map[string]bool{}
+			if points, ok := object["substrate_points"].([]any); ok {
+				for _, value := range points {
+					if point, ok := value.(map[string]any); ok {
+						if _, present := point["disease_status"]; !present {
+							point["disease_status"] = nil
+						}
+						if _, present := point["raw_input_code"]; !present {
+							point["raw_input_code"] = nil
+						}
+					}
+				}
+			}
+			methods := map[string]bool{}
 			rows, _ := object["transects"].([]any)
 			for _, row := range rows {
 				if m, ok := row.(map[string]any); ok {
+					if format, _ := object["format"].(string); IsReefCheckWebFormat(format) {
+						m["entry_format"] = format
+					}
 					key, _ := m["method"].(string)
 					methods[key] = true
 				}
