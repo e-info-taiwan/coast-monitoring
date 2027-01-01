@@ -9,20 +9,20 @@ const siteFixtures=[
  {id:2,is_active:true,region:'北海岸',name_zh:'另一樣點',name_en:'OtherSite',site_code:'TEST-OTHER',latitude:25.1,longitude:121.2},
  {id:3,is_active:true,region:'其他',name_zh:'缺座標樣點',name_en:'NoCoordinates',site_code:'TEST-NOCOORD',latitude:null,longitude:null}
 ]
-function boardFixture(w){return {format:'reefcheck-web-v4',taxa:['fish','invert','rare'].flatMap(k=>w.REEF[k].map((r,i)=>({id:i+1,taxon_group:k,name_en:r[0],name_zh:r[1],size_class:r[2]||'',entry_row_id:String(r[3]??i),is_active:true,is_aggregate:false}))),impacts:w.REEF.impact.map((r,i)=>({id:i+1,impact_group:r[3],name_en:r[0],name_zh:r[1],value_type:r[2]==='count'?'level':r[2],has_raw_count:r[2]==='count',entry_row_id:String(r[4]??i),is_active:true}))}}
+function boardFixture(w){return {format:'reefcheck-web-v5',taxa:['fish','invert','rare'].flatMap(k=>w.REEF[k].map((r,i)=>({id:i+1,taxon_group:k,name_en:r[0],name_zh:r[1],size_class:r[2]||'',entry_row_id:String(r[3]??i),is_active:true,is_aggregate:false}))),impacts:w.REEF.impact.map((r,i)=>({id:i+1,impact_group:r[3],name_en:r[0],name_zh:r[1],value_type:r[2]==='count'?'level':r[2],has_raw_count:r[2]==='count',entry_row_id:String(r[4]??i),is_active:true}))}}
 function setup({debug=false,local=false}={}){
  const dom=new JSDOM(fs.readFileSync(new URL('index.html',base),'utf8'),{url:(local?'file:///Users/mac/coral/coast-monitoring/web/public/reef-check/index.html':'https://example.invalid/public/reef-check/')+(debug?'?debug=1':''),runScripts:'outside-only'})
  const w=dom.window;w.structuredClone=structuredClone;w.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{};const requests=[]
  w.fetch=async(path,options)=>{
   if(path==='/api/session')return {ok:false}
   if(path==='/api/public/reef-check/entry-sites')return {ok:true,json:async()=>siteFixtures}
-  if(path==='/api/public/reef-check/config')return {ok:true,json:async()=>({entry_board:boardFixture(w)})}
+  if(path==='/api/public/reef-check/config?format=reefcheck-web-v5')return {ok:true,json:async()=>({entry_board:boardFixture(w)})}
   if(path==='/api/public/reef-check/entry-environment')return new Promise(resolve=>requests.push({input:JSON.parse(options.body),resolve}))
   throw Error('Unexpected request '+path)
  }
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
  w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__entryRun=source=>eval(source);')
+ w.eval(fs.readFileSync(new URL('entry-contract.mjs',base),'utf8').replace(/^export /gm,'')+'\n'+fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__entryRun=source=>eval(source);')
  const run=source=>w.__entryRun(source)
  w.entryBoardFixture=boardFixture(w);run('applyEntryBoard(window.entryBoardFixture)')
  run(`state.activityCode='RC-FIXTURE';state.activity={name:'測試活動',site_ids:[1,2,3],start_date:'2026-11-06',end_date:'2026-11-08'};state.methods=['line'];state.meta.date='2026-11-06';step=1;render();`)
@@ -41,7 +41,7 @@ test('live entry loads its shared template, retains stable draft row keys and bl
   assert.equal(f.run(`rowsFor('impact').find(r=>r.name==='Coral damage: boat/anchor').id`),'0')
   assert.equal(f.run(`state.invert[rowsFor('invert').find(r=>r.name==='Banded coral shrimp').id+':1']`),'7')
   const originalFetch=f.w.fetch
-  f.w.fetch=async p=>p==='/api/public/reef-check/config'?{ok:true,json:async()=>({taxa:[],impacts:[]})}:originalFetch(p)
+  f.w.fetch=async p=>p==='/api/public/reef-check/config?format=reefcheck-web-v5'?{ok:true,json:async()=>({taxa:[],impacts:[]})}:originalFetch(p)
   await f.run('refreshEntryBoard()')
   assert.equal(f.run('entryBoardStatus'),'error')
   assert.ok(f.run('metaErrors().some(x=>x.includes("記錄板設定"))'))
@@ -54,7 +54,7 @@ test('live entry loads its shared template, retains stable draft row keys and bl
 test('a complete browser entry handles validation, server and network failures differently without losing data',async()=>{
  const f=setup();try{
   await f.run('initApp()')
-  f.run(`state.methods=['fish'];state.fishLengthMode='combined';state.meta={...state.meta,site:'MeiRenDong',date:'2026-11-06',time:'09:30',depth:'5'};state.recorders.fish='Fixture';rowsFor('fish').forEach(r=>starts.forEach((_,s)=>state.fish[r.id+':'+(s+1)]='0'));state.fish['0:1']='11';state.ack=true;step=3;render()`)
+  f.run(`state.methods=['fish'];state.fishLengthMode='combined';state.meta={...state.meta,site:'MeiRenDong',date:'2026-11-06',time:'09:30',depth:'5',endTime:'10:30',leader:'Lead',scientist:'Sci',weather:'Sunny',temperature:'27',majorStorms:'No',visibility:'8'};verifiedDraft=state.id;activityEvents=[];state.handboardPhotos=[{id:'00000000-0000-4000-8000-000000000001',site_id:1,date:state.meta.date,method:'belt_fish'}];state.recorders.fish='Fixture';rowsFor('fish').forEach(r=>starts.forEach((_,s)=>state.fish[r.id+':'+(s+1)]='0'));state.fish['0:1']='11';state.ack=true;step=3;render()`)
   assert.equal(f.run('issues().length'),0)
   const originalFetch=f.w.fetch;let posts=0
   f.w.fetch=async(p,o)=>{if(p==='/api/public/reef-check/surveys'){posts++;return {ok:false,status:400,json:async()=>({error:'魚類手板缺少「蝴蝶魚」：第 2 段'})}}return originalFetch(p,o)}
@@ -81,7 +81,7 @@ test('excluding a required rare or impact row is surfaced before submission, not
  const f=setup({debug:true});try{
   f.run(`state.methods=['invert'];state.notApplicable.rare=['0'];state.notApplicable.impact=['0']`)
   const text=f.run('extraEntryIssues().map(x=>x.text).join(";")')
-  assert.ok(text.includes('鯊魚'));assert.ok(text.includes('船錨'));assert.ok(text.includes('NA'))
+  assert.ok(text.includes('鯊魚'));assert.ok(text.includes('船錨'));assert.ok(text.includes('必要項目'))
  }finally{f.w.close()}
 })
 
@@ -103,6 +103,8 @@ test('fish and invert cannot exclude rows, including restored legacy drafts',()=
   assert.equal(f.run('state.notApplicable.fish.length+state.notApplicable.invert.length'),0)
   assert.equal(f.run(`state.fish['0:1']`),'7')
   f.run(`sheet='rare';render()`)
+  assert.equal(f.w.document.querySelectorAll('[data-row-applicability]').length,0)
+  f.run("state.notApplicable.rare=['0'];render()")
   assert.ok(f.w.document.querySelectorAll('[data-row-applicability]').length>0)
  }finally{f.w.close()}
 })
@@ -149,18 +151,18 @@ test('24-hour numeric fields preserve focus and produce canonical 15:40 without 
  }finally{f.w.close()}
 })
 
-test('site coordinates autofill, switching clears missing coordinates, reload preserves manual draft',async()=>{
+test('site coordinates stay server-side, switching clears missing coordinates, reload preserves manual draft',async()=>{
  const f=setup();try{
   await f.run('initApp()');f.selectSite('MeiRenDong')
-  assert.equal(f.w.document.querySelector('[data-meta="latitude"]').value,'22.35')
-  assert.equal(f.w.document.querySelector('[data-meta="longitude"]').value,'120.38')
+  assert.equal(f.w.document.querySelector('[data-meta="latitude"]').value,'')
+  assert.equal(f.w.document.querySelector('[data-meta="longitude"]').value,'')
   f.input('[data-meta="latitude"]','22.351');f.input('[data-meta="longitude"]','120.381')
   await f.run('initApp()');assert.equal(f.run('state.meta.latitude'),'22.351');assert.equal(f.run('state.meta.longitude'),'120.381')
   f.run('state=readRecords().find(r=>r.id===state.id);render()')
   assert.equal(f.w.document.querySelector('[data-meta="latitude"]').value,'22.351')
-  f.selectSite('OtherSite');assert.equal(f.run('state.meta.latitude'),'25.1');assert.equal(f.run('state.meta.longitude'),'121.2')
+  f.selectSite('OtherSite');assert.equal(f.run('state.meta.latitude'),'');assert.equal(f.run('state.meta.longitude'),'')
   f.selectSite('NoCoordinates');assert.equal(f.run('state.meta.latitude'),'');assert.equal(f.run('state.meta.longitude'),'')
-  assert.ok(f.w.document.querySelector('#coordinate-hint').textContent.includes('沒有完整座標'))
+  assert.ok(f.w.document.querySelector('#coordinate-hint').textContent.includes('沒有座標時保留空白'))
  }finally{f.w.close()}
 })
 
@@ -230,18 +232,20 @@ test('local and debug pages show an explanation but never request official refer
  }
 })
 
-test('next group is directly below the five input rows, and numeric 10 stays raw but submits as OT',()=>{
+test('next group is directly below the five input rows, and legacy 10 remains visible but requires explicit correction to 0',()=>{
  const f=setup();try{
   f.run('step=2;state.coralMorphology="general";points.slice(0,5).forEach(p=>state.line[p.key]="10");render()')
   const right=f.w.document.querySelector('.line-entry-input'),list=right.querySelector('.line-zoom-list'),nav=right.querySelector('.zoom-nav')
   assert.ok(list.compareDocumentPosition(nav)&f.w.Node.DOCUMENT_POSITION_FOLLOWING)
-  assert.equal(list.querySelectorAll('input').length,5);assert.equal(list.querySelectorAll('input.invalid').length,0)
+  assert.equal(list.querySelectorAll('input').length,5);assert.equal(list.querySelectorAll('input.invalid').length,5)
   assert.equal(f.run('linePage'),0);assert.equal(f.run('state.line["0"]'),'10');assert.equal(f.run('canonical(points[0])'),'OT')
   assert.equal(f.run('payload().substrate_points[0].substrate_code'),'OT')
-  nav.querySelector('[data-action="line-page"][data-group="1"]').click();assert.equal(f.run('linePage'),1)
+  nav.querySelector('[data-action="line-page"][data-group="1"]').click();assert.equal(f.run('linePage'),0)
+  f.run('points.slice(0,5).forEach(p=>state.line[p.key]="0");render()')
+  f.w.document.querySelector('.zoom-nav [data-group="1"]').click();assert.equal(f.run('linePage'),1)
   f.run('linePage=0;state.line["0"]="11";render()');assert.equal(f.w.document.querySelectorAll('.line-zoom-list input.invalid').length,1)
-  f.input('[data-cell="line"][data-key="0"]','10','change');assert.equal(f.w.document.querySelectorAll('.line-zoom-list input.invalid').length,0)
-  assert.equal(f.run('state.line["0"]'),'10')
+  f.input('[data-cell="line"][data-key="0"]','0','change');assert.equal(f.w.document.querySelectorAll('.line-zoom-list input.invalid').length,0)
+  assert.equal(f.run('state.line["0"]'),'0')
  }finally{f.w.close()}
 })
 
@@ -249,13 +253,13 @@ test('entry code mappings do not guess unknown codes or confuse empty, NA and OT
  const f=setup();try{
   f.run('state.coralMorphology="classified"')
   const base=['HC','SC','RKC','NIA','SP','RC','RB','SD','SI','OT']
-  base.forEach((code,i)=>{assert.equal(f.run(`normalizeCode("${i+1}")`),code);assert.equal(f.run(`validCode("${i+1}")`),true)})
+  base.forEach((code,i)=>{assert.equal(f.run(`normalizeCode("${i+1}")`),code);assert.equal(f.run(`validCode("${i+1}")`),i>0&&i<9)})
   base.slice(0,8).forEach((code,i)=>assert.equal(f.run(`normalizeCode("${91+i}")`),`SI(${code})`))
   assert.equal(f.run('normalizeCode("0")'),'OT');assert.equal(f.run('normalizeCode("-")'),'NA')
   assert.equal(f.run('substrateIssue("").kind'),'missing');assert.equal(f.run('normalizeCode("")'),'')
   for(const raw of ['NI','RD','SL','HCA','101','11','SI(RD)'])assert.equal(f.run(`substrateIssue(${JSON.stringify(raw)}).kind`),'unknown')
-  for(const raw of ['HC-a','HC-b','HC-c','a','b','c'])assert.equal(f.run(`validCode(${JSON.stringify(raw)})`),true)
-  for(const raw of ['SI(OT)','SI(NA)','SI(HC-a)'])assert.equal(f.run(`substrateIssue(${JSON.stringify(raw)}).kind`),'combination')
+  for(const raw of ['9a','9b','9c','a','b','c'])assert.equal(f.run(`validCode(${JSON.stringify(raw)})`),true)
+  for(const raw of ['SI(OT)','SI(NA)'])assert.equal(f.run(`substrateIssue(${JSON.stringify(raw)}).kind`),'combination')
  }finally{f.w.close()}
 })
 
@@ -267,9 +271,9 @@ test('known morphology codes show an actionable mode warning across entry, revie
   assert.equal(f.w.document.activeElement,el);assert.equal(el.value,'a');assert.equal(f.run('state.line["0"]'),'a')
   assert.equal(el.classList.contains('code-warning'),true);assert.equal(el.classList.contains('invalid'),false);assert.equal(el.getAttribute('aria-invalid'),'true')
   const feedback=f.w.document.getElementById(el.getAttribute('aria-describedby'))
-  assert.equal(feedback.hidden,false);assert.ok(feedback.textContent.includes('模式不符'));assert.ok(feedback.textContent.includes('有效'))
+  assert.equal(feedback.hidden,false);assert.ok(feedback.textContent.includes('模式不符'));assert.ok(feedback.textContent.includes('硬珊瑚型態'))
   f.w.document.querySelector('[data-action="line-page"][data-group="1"]').click()
-  assert.equal(f.run('linePage'),0);assert.ok(f.w.document.querySelector('#toast').textContent.includes('有效的硬珊瑚型態碼'))
+  assert.equal(f.run('linePage'),0);assert.ok(f.w.document.querySelector('#toast').textContent.includes('硬珊瑚型態'))
   assert.ok(f.run('substrateIssues()[0].text').includes('模式不符'))
   const table=new JSDOM(f.run('substrateHandboard()'));try{const cell=table.window.document.querySelector('[data-review-key="0"]');assert.ok(cell.textContent.includes('模式不符'));assert.equal(cell.closest('td').classList.contains('raw-warning'),true)}finally{table.window.close()}
   f.run('state.coralMorphology="classified";render()')
@@ -277,8 +281,8 @@ test('known morphology codes show an actionable mode warning across entry, revie
   assert.equal(f.run('payload().substrate_points[0].substrate_code'),'HC-a')
   f.input(selector,'RD');assert.equal(f.w.document.querySelector(selector).classList.contains('invalid'),true);assert.equal(f.w.document.querySelector(selector).classList.contains('code-warning'),false)
   assert.ok(f.w.document.querySelector('#substrate-feedback-line-0').textContent.includes('未知代碼'))
-  f.input(selector,'10');assert.equal(f.w.document.querySelector(selector).getAttribute('aria-invalid'),'false');assert.equal(f.w.document.querySelector('#substrate-feedback-line-0').hidden,true)
-  f.run('C.sites=[["小琉球","美人洞","MeiRenDong",1,{site_code:"TEST-BC"}]];state.line["0"]="a";state.coralMorphology="general";Object.assign(state.meta,{site:"MeiRenDong",time:"09:30",depth:"5"});state.recorders.line="測試志工";step=3;render()')
+  f.input(selector,'0');assert.equal(f.w.document.querySelector(selector).getAttribute('aria-invalid'),'false');assert.equal(f.w.document.querySelector('#substrate-feedback-line-0').hidden,true)
+  f.run('C.sites=[["小琉球","美人洞","MeiRenDong",1,{site_code:"TEST-BC"}]];state.line["0"]="a";state.coralMorphology="general";Object.assign(state.meta,{site:"MeiRenDong",time:"09:30",depth:"5",endTime:"10:30",leader:"Lead",scientist:"Sci",weather:"Sunny",temperature:"27",majorStorms:"No",visibility:"8"});state.recorders.line="測試志工";verifiedDraft=state.id;activityEvents=[];step=3;render()')
   assert.equal(f.run('metaErrors().length'),0)
   const issueIndex=f.run('issues().findIndex(x=>x.kind==="mode")')
   assert.ok(issueIndex>=0);f.w.document.querySelector(`[data-action="issue"][data-index="${issueIndex}"]`).click()
@@ -292,17 +296,17 @@ test('mud input distinguishes final composites from lower-layer values and has a
   const selector='[data-cell="down"][data-key="0"]'
   f.input(selector,'94')
   assert.equal(f.run('substrateIssue(state.down["0"],true).kind'),'layer')
-  assert.ok(f.w.document.querySelector('#substrate-feedback-down-0').textContent.includes('有效的上下層合成代碼'))
+  assert.ok(f.w.document.querySelector('#substrate-feedback-down-0').textContent.includes('不要再加前綴'))
   assert.equal(f.w.document.querySelector(selector).classList.contains('invalid'),false)
   const legend=f.w.document.querySelector('.code-help .line-legend').textContent
   assert.ok(legend.includes('1 HC'));assert.ok(legend.includes('9 SI'));assert.ok(!legend.includes('OT'));assert.ok(!legend.includes('91–98'))
-  f.input(selector,'10');assert.equal(f.run('substrateIssue(state.down["0"],true).kind'),'combination')
+  f.input(selector,'0');assert.equal(f.run('substrateIssue(state.down["0"],true).kind'),'combination')
   assert.ok(f.w.document.querySelector('#substrate-feedback-down-0').textContent.includes('SI(OT)'))
   f.input(selector,'4');assert.equal(f.run('canonical(points[0])'),'SI(NIA)');assert.equal(f.run('state.down["0"]'),'4')
   const audit=f.run('payload().mud_audit[0]');assert.equal(audit.surface,'SI');assert.equal(audit.down,'NIA');assert.equal(audit.canonical,'SI(NIA)')
   f.input(selector,'SI （ SI ）','change');assert.equal(f.run('canonical(points[0])'),'SI');assert.equal(f.run('state.down["0"]'),'SI （ SI ）');assert.equal(f.run('payload().mud_audit[0].down'),'SI')
   f.input(selector,'NA');assert.equal(f.run('canonical(points[0])'),'NA');assert.equal(f.run('unknownCount()'),1)
-  f.run('layer="surface";render()');assert.ok(f.w.document.querySelector('.line-legend').textContent.includes('10／0 OT'));assert.ok(f.w.document.querySelector('.line-legend').textContent.includes('91–98'))
+  f.run('layer="surface";render()');assert.ok(f.w.document.querySelector('.line-legend').textContent.includes('0 OT'));assert.ok(f.w.document.querySelector('.line-legend').textContent.includes('91–98'))
  }finally{f.w.close()}
 })
 
@@ -314,7 +318,7 @@ test('known spacing and parentheses are normalized for payloads but original inp
    f.input(selector,raw,'change')
    assert.equal(f.w.document.querySelector(selector).value,raw);assert.equal(f.run('state.line["0"]'),raw)
    assert.equal(f.run('payload().substrate_points[0].substrate_code'),code)
-   assert.equal(f.w.document.querySelector(selector).classList.contains('invalid'),false)
+   assert.equal(f.w.document.querySelector(selector).classList.contains('invalid'),true)
   }
   f.input(selector,'SI （ SI ）','change');assert.equal(f.run('state.line["0"]'),'SI （ SI ）');assert.equal(f.run('state.down["0"]'),'SI');assert.equal(f.run('canonical(points[0])'),'SI')
  }finally{f.w.close()}
@@ -333,21 +337,26 @@ test('empty fields stay empty and block normal navigation with a missing-value m
 
 test('bleaching uses health_status and leaves points unknown until an explicit completion confirmation',()=>{
  const f=setup();try{
-  f.run('step=2;state.coralMorphology="classified";points.forEach(p=>state.line[p.key]="6");Object.assign(state.line,{"0":"1","0.5":"2","1":"a","1.5":"91"});state.linePhase="number-review";render()')
+  f.run('step=2;state.coralMorphology="classified";points.forEach(p=>state.line[p.key]="6");Object.assign(state.line,{"0":"b","0.5":"2","1":"a","1.5":"9a"});state.linePhase="number-review";render()')
   f.w.document.querySelector('[data-action="confirm-line-numbers"]').click()
   assert.equal(f.run('state.linePhase'),'bleaching');assert.equal(f.run('Object.keys(state.healthStatus).length'),0)
   const selector='[data-action="toggle-bleach-point"][data-key="0"]'
   assert.equal(f.w.document.querySelector(selector).textContent.trim(),'點選標記白化')
-  assert.ok(f.w.document.querySelector(selector).getAttribute('aria-label').includes('尚未確認'))
-  assert.equal(f.w.document.querySelector('[data-action="toggle-bleach-point"][data-key="1.5"]'),null)
+  assert.ok(f.w.document.querySelector(selector).getAttribute('aria-label').includes('點選標記白化'))
+  assert.match(f.w.document.querySelector('[data-action="toggle-bleach-point"][data-key="1.5"]').getAttribute('aria-label'),/泥下/)
+  f.w.document.querySelector('[data-action="toggle-unknown"][data-key="1.5"]').click()
+  assert.equal(f.run('submissionPayload().substrate_points[3].health_reviewed'),false)
   assert.equal(f.run('payload().substrate_points[0].health_status'),null)
   f.w.document.querySelector(selector).click();assert.equal(f.run('state.healthStatus["0"]'),'bleached')
   assert.equal(f.w.document.querySelector(selector).getAttribute('aria-pressed'),'true');assert.ok(f.w.document.querySelector('[data-bleaching-summary]').textContent.includes('待確認'))
-  f.w.document.querySelector(selector).click();assert.equal(f.run('pointHealthStatus(points[0])'),null)
+  f.w.document.querySelector(selector).click();assert.equal(f.run('pointHealthStatus(points[0])'),'not_bleached')
   f.w.document.querySelector(selector).click();f.w.document.querySelector('[data-action="confirm-line-bleaching"]').click()
   assert.equal(f.run('state.healthStatus["0"]'),'bleached');assert.equal(f.run('state.healthStatus["0.5"]'),'not_bleached');assert.equal(f.run('state.healthStatus["1"]'),'not_bleached')
   assert.equal(f.run('payload().substrate_points[3].health_status'),null);assert.equal(f.run('payload().substrate_points[4].health_status'),null)
-  assert.equal(f.run('payload().substrate_points[0].is_bleached'),undefined)
+  assert.equal(f.run('submissionPayload().substrate_points[3].health_reviewed'),true)
+  assert.equal(f.run('submissionPayload().substrate_points[3].is_bleached'),null)
+  assert.equal(f.run('submissionPayload().substrate_points[4].health_reviewed'),false)
+  assert.equal(f.run('submissionPayload().substrate_points[0].is_bleached'),true)
   assert.ok(f.run('bleachingSummary()').includes('HC 白化標記數</th><td>1</td>'))
   f.run('step=3;state.ack=true;render()');assert.equal(f.w.document.querySelector(selector),null)
   assert.equal(f.run('state.healthStatus["0"]'),'bleached');assert.equal(f.run('state.ack'),true)
@@ -385,7 +394,7 @@ test('both final review screens preserve original numbers and bleaching with no 
 
 test('coral totals remain independent of bleaching marks, include morphology and exclude mud composites',()=>{
  const f=setup();try{
-  f.run('step=3;state.coralMorphology="classified";state.linePhase="complete";state.mud=true;points.forEach(p=>state.line[p.key]="6");Object.assign(state.line,{"0":"1","0.5":"2","1":"a","1.5":"2","2":"9","2.5":"10","3":"NA","25":"1","35":"2"});state.down["2"]="1";points.forEach(p=>{if(isBleachableCode(canonical(p)))state.healthStatus[p.key]="not_bleached"});state.healthStatus["0"]="bleached";state.healthStatus["1.5"]="bleached";render()')
+  f.run('step=3;state.coralMorphology="classified";state.linePhase="complete";state.mud=true;points.forEach(p=>state.line[p.key]="6");Object.assign(state.line,{"0":"b","0.5":"2","1":"a","1.5":"2","2":"9","2.5":"0","3":"6","25":"c","35":"2"});state.down["2"]="a";points.forEach(p=>{if(isBleachableCode(canonical(p)))state.healthStatus[p.key]="not_bleached"});state.healthStatus["0"]="bleached";state.healthStatus["1.5"]="bleached";render()')
   const values=(group,kind)=>[...f.w.document.querySelector(`[data-coral-group="${group}"][data-summary-kind="${kind}"]`).querySelectorAll('td')].map(td=>td.textContent)
   assert.deepEqual(values('HC','total'),['2','1','0','0']);assert.deepEqual(values('SC','total'),['2','1','0','0'])
   assert.deepEqual(values('HC','bleached'),['1','0','0','0']);assert.deepEqual(values('SC','bleached'),['1','0','0','0'])
@@ -393,7 +402,7 @@ test('coral totals remain independent of bleaching marks, include morphology and
   f.run('state.healthStatus["0"]="not_bleached";render()')
   assert.deepEqual(values('HC','total'),['2','1','0','0']);assert.deepEqual(values('SC','total'),['2','1','0','0'])
   assert.deepEqual(values('HC','bleached'),['0','0','0','0']);assert.deepEqual(values('SC','bleached'),['1','0','0','0'])
-  assert.equal(f.run('payload().substrate_points.find(p=>p.position_m===2).substrate_code'),'SI(HC)')
+  assert.equal(f.run('payload().substrate_points.find(p=>p.position_m===2).substrate_code'),'SI(HC-a)')
   f.run('delete state.line["0"];render()')
   assert.equal(values('HC','total')[0],'待確認底質');assert.equal(values('HC','bleached')[0],'待確認底質')
  }finally{f.w.close()}

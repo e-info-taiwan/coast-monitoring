@@ -9,7 +9,7 @@ function setup(){
  const w=dom.window;w.structuredClone=structuredClone;w.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{}
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
  w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.auditRun=s=>eval(s);')
+ w.eval(fs.readFileSync(new URL('entry-contract.mjs',base),'utf8').replace(/^export /gm,'')+'\n'+fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.auditRun=s=>eval(s);')
  w.fixture=JSON.parse(fs.readFileSync(new URL('../../internal/repository/testdata/volunteer_board_draft.json',import.meta.url),'utf8'))
  const run=s=>w.auditRun(s)
  run(`state=migrateRecord({...fresh(),...fixture});C.sites=[['Fixture','測試樣點','Fixture',1,{site_code:'TEST'}]];state.meta={...fresh().meta,site:'Fixture',date:'2026-11-16',time:'09:30',depth:'5'};state.recorders={line:'記錄者',fish:'記錄者',invert:'記錄者'};state.activity={name:'測試活動',demo:true};state.activityCode='RC-FIXTURE';step=0;render()`)
@@ -26,16 +26,17 @@ test('selection has one title and actual choices, without numbered decoration or
  }finally{f.w.close()}
 })
 
-test('metadata retains required controls, clear 24-hour input, optional ranges and accessible record identifier',()=>{
+test('metadata retains required controls, clear 24-hour input, single visibility and no premature event ID',()=>{
  const f=setup();try{
   f.run('step=1;render()')
   for(const selector of ['[data-meta="site"]','[data-meta="date"]','[data-recorder="line"]','[data-recorder="fish"]','[data-recorder="invert"]'])assert.equal(f.doc.querySelector(selector).required,true,selector)
-  assert.equal(f.doc.querySelector('[data-time-part="hour"]').required,false)
-  assert.equal(f.doc.querySelector('[data-time-part="minute"]').required,false)
+  assert.equal(f.doc.querySelector('[data-time-part="hour"]').required,true)
+  assert.equal(f.doc.querySelector('[data-time-part="minute"]').required,true)
   assert.equal(f.doc.querySelector('[data-time-part="hour"]').placeholder,'時')
   assert.equal(f.doc.querySelector('[data-time-part="minute"]').placeholder,'分')
-  assert.equal(f.doc.querySelectorAll('[data-meta="visibilityMin"],[data-meta="visibilityMax"]').length,2)
-  assert.ok(f.doc.querySelector('.record-identifiers:not([open]) #event-preview'))
+  assert.equal(f.doc.querySelector('[data-meta="visibility"]').required,true)
+  assert.equal(f.doc.querySelectorAll('[data-time-part][required]').length,4)
+  assert.equal(f.doc.querySelector('#event-preview'),null)
   assert.equal(f.doc.querySelectorAll('.panel-heading .badge').length,0)
   assert.ok(f.doc.querySelector('[data-meta="site"]').labels[0].querySelector('.field-label .required'))
  }finally{f.w.close()}
@@ -53,7 +54,7 @@ test('five-point entry retains locator and deliberate next button, with no compe
   assert.equal(f.doc.querySelector('#field-focus').hidden,true)
   f.doc.querySelector('[data-cell="line"]').focus()
   assert.equal(f.doc.querySelector('#field-focus').hidden,false)
-  assert.ok(f.doc.querySelector('[data-action="mark-na"]'))
+  assert.equal(f.doc.querySelector('[data-action="mark-na"]'),null)
   f.run('linePage=31;render()')
   assert.equal(f.doc.querySelector('[data-action="review-line-numbers"]').classList.contains('primary'),true)
  }finally{f.w.close()}
@@ -73,7 +74,7 @@ test('all line phases and review modes render without mutating values, mud or he
   f.run(`state.linePhase='bleaching';render()`)
   assert.ok(f.doc.querySelector('.raw-board-scroll + .bleaching-summary'))
   assert.equal(f.doc.querySelectorAll('.bleaching-summary tr[data-summary-kind]').length,4)
-  assert.ok(f.doc.querySelector('[data-action="toggle-bleach-point"]').textContent.includes('標記白化'))
+  assert.ok(f.doc.querySelector('[data-action="toggle-bleach-point"]').textContent.includes('已確認未白化'))
  }finally{f.w.close()}
 })
 
@@ -95,8 +96,8 @@ test('review preserves per-sheet counts and submit safeguards without duplicate 
 
 test('saved, local, loading and failed results tell one accurate status and retain recovery actions',()=>{
  const f=setup();try{
-  f.run(`step=4;state.dbSave={receipt_id:'RC-FIXTURE',saved_at:'2026-11-16T01:30:00Z'};render()`)
-  assert.match(f.doc.querySelector('h1').textContent,/已送出，待自然環資工作人員確認.*2026年度 測試樣點/)
+  f.run(`step=4;state.dbSave={status:'saved',receipt_id:'RC-FIXTURE',saved_at:'2026-11-16T01:30:00Z'};render()`)
+  assert.match(f.doc.querySelector('h1').textContent,/已送出，待自然環資工作人員審核完畢.*2026年度\s*測試樣點/)
   assert.equal((f.doc.querySelector('#main').textContent.match(/RC-FIXTURE/g)||[]).length,1)
   assert.equal(f.doc.querySelector('.success-panel h2'),null)
   assert.ok(f.doc.querySelector('[data-action="new-same"]'))

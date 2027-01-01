@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"strings"
@@ -54,6 +56,9 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	if cfg.EntryBoard == nil || len(cfg.EntryBoard.Taxa) != 31 || len(cfg.EntryBoard.Impacts) != 9 {
 		t.Fatalf("wrong entry template: %+v", cfg.EntryBoard)
 	}
+	if board := cfg.EntryBoards["reefcheck-web-v5"]; len(board.Taxa) != 33 || len(board.Impacts) != 9 {
+		t.Fatal("missing v5 entry template")
+	}
 	path := os.Getenv("REEF_ENTRY_DRAFT_FIXTURE")
 	if path == "" {
 		path = "testdata/volunteer_board_draft.json"
@@ -71,9 +76,32 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	export := func(clock string) service.ReefCheckSurveySubmission {
+	export := func(clock, only string, resume int) service.ReefCheckSurveySubmission {
 		t.Helper()
-		in, err := json.Marshal(map[string]any{"draft_state": draft, "config": cfg, "site": map[string]any{"id": site, "name_zh": "Web board fixture", "name_en": "WebBoardFixture", "site_code": "TEST-WebBoardFixture"}, "activity": map[string]any{"code": code}, "event_time": clock})
+		entry, err := repo.VerifyActivityEntry(ctx, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var photoBytes bytes.Buffer
+		if err := png.Encode(&photoBytes, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+			t.Fatal(err)
+		}
+		var photos []service.HandboardPhoto
+		for _, method := range []string{"line", "belt_fish", "belt_invert"} {
+			if only != "" && only != method {
+				continue
+			}
+			photo, err := repo.UploadHandboardPhoto(ctx, service.HandboardPhotoUpload{ActivityCode: code, SiteID: site, SurveyDate: "2026-11-02", Method: method, Bytes: photoBytes.Bytes(), OriginalFilename: "board.png"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			photos = append(photos, photo)
+		}
+		in, err := json.Marshal(map[string]any{
+			"draft_state": draft, "config": cfg, "event_time": clock, "only": only, "resume": resume,
+			"site":     map[string]any{"id": site, "name_zh": "Web board fixture", "name_en": "WebBoardFixture", "site_code": "TEST-WebBoardFixture"},
+			"activity": entry, "code": code, "photos": photos, "default_board": os.Getenv("REEF_ENTRY_DRAFT_FIXTURE") == "",
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,8 +125,8 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 		}
 		return result.Payload
 	}
-	sub := export("09:30")
-	if len(sub.SubstratePoints) != 160 || len(sub.BeltObservations) != 120 || len(sub.ImpactObservations) != 36 {
+	sub := export("09:30", "", 0)
+	if len(sub.SubstratePoints) != 160 || len(sub.BeltObservations) != 128 || len(sub.ImpactObservations) != 36 {
 		t.Fatalf("actual board counts: %d/%d/%d", len(sub.SubstratePoints), len(sub.BeltObservations), len(sub.ImpactObservations))
 	}
 	res, err := repo.SubmitSurvey(ctx, sub, nil)
@@ -128,8 +156,18 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	if err = tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM belt_observation b JOIN transect t ON t.id=b.transect_id WHERE t.event_id=$1),(SELECT count(*) FROM impact_observation o JOIN transect t ON t.id=o.transect_id WHERE t.event_id=$1),(SELECT count(*) FROM belt_observation b JOIN transect t ON t.id=b.transect_id WHERE t.event_id=$1 AND NOT EXISTS(SELECT 1 FROM reef_entry_required_taxon r WHERE r.taxon_id=b.taxon_id))`, res.EventID).Scan(&belts, &impacts, &extra); err != nil {
 		t.Fatal(err)
 	}
-	if belts != 120 || impacts != 36 || extra != 0 {
+	if belts != 128 || impacts != 36 || extra != 0 {
 		t.Fatalf("unexpected synthesized rows: %d/%d/%d", belts, impacts, extra)
+	}
+	if os.Getenv("REEF_ENTRY_DRAFT_FIXTURE") == "" {
+		var reviewed int
+		err = tx.QueryRow(ctx, `SELECT count(*) FROM substrate_point p JOIN transect t ON t.id=p.transect_id WHERE t.event_id=$1 AND p.health_reviewed AND (
+			(p.raw_input_code='9a' AND p.health_status IS NULL AND p.is_bleached IS NULL AND p.disease_status IS FALSE) OR
+			(p.raw_input_code='9b' AND p.health_status='bleached' AND p.disease_status IS TRUE) OR
+			(p.raw_input_code='9c' AND p.health_status='not_bleached' AND p.disease_status IS NULL))`, res.EventID).Scan(&reviewed)
+		if err != nil || reviewed != 3 {
+			t.Fatalf("reviewed mud points: %d %v", reviewed, err)
+		}
 	}
 	for _, p := range sub.SubstratePoints {
 		var code string
@@ -167,7 +205,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 		t.Fatalf("complete web board cannot publish: %v", err)
 	}
 	// Removing real required rows still fails with an actionable name and no save.
-	bad := export("10:30")
+	bad := export("10:30", "", 0)
 	badBelts := bad.BeltObservations
 	bad.BeltObservations = nil
 	for _, b := range badBelts {
@@ -182,7 +220,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM event e JOIN survey s ON s.id=e.survey_id WHERE s.site_id=$1`, site).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("failed entry was not rolled back: %d %v", count, err)
 	}
-	bad = export("11:30")
+	bad = export("11:30", "", 0)
 	badImpacts := bad.ImpactObservations
 	bad.ImpactObservations = nil
 	for _, i := range badImpacts {
@@ -193,6 +231,36 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	if _, err = repo.materializeSurvey(ctx, bad, nil, 0); !errors.Is(err, service.ErrValidation) || !strings.Contains(err.Error(), "黑帶病") {
 		t.Fatalf("missing impact row accepted: %v", err)
 	}
+	// Three separate browser contexts. Only the verify response connects their entries.
+	var tank int
+	for _, method := range []string{"line", "belt_fish", "belt_invert"} {
+		next := export("08:00", method, tank)
+		if len(next.Transects) != 1 || next.Transects[0].Method != method || len(next.HandboardPhotos) != 1 ||
+			next.HandboardPhotos[0].Method != method || next.Transects[0].TeamLeader != "Fixture leader" ||
+			next.Transects[0].TeamScientist != "Fixture scientist" ||
+			(tank != 0 && (next.EventDBID == nil || *next.EventDBID != tank)) {
+			t.Fatalf("wrong continuation payload for %s", method)
+		}
+		saved, err := repo.SubmitSurvey(ctx, next, nil)
+		if err != nil || saved.EventDBID == 0 || tank != 0 && saved.EventDBID != tank {
+			t.Fatalf("continue %s: %+v %v", method, saved, err)
+		}
+		tank = saved.EventDBID
+	}
+	activityState, err := repo.VerifyActivityEntry(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range activityState.Events {
+		if event.EventDBID == tank {
+			found = !event.CanContinue && len(event.SubmittedMethods) == 3 && len(event.RemainingMethods) == 0
+		}
+	}
+	if !found {
+		t.Fatal("missing completed browser event")
+	}
+
 	draft["fishLengthMode"] = json.RawMessage(`"combined"`)
 	var fish map[string]any
 	if err = json.Unmarshal(draft["fish"], &fish); err != nil {
@@ -202,26 +270,30 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 		fish[key] = "0"
 	}
 	draft["fish"], _ = json.Marshal(fish)
-	combined := export("12:30")
-	if len(combined.BeltObservations) != 104 {
+	combined := export("12:30", "", 0)
+	if len(combined.BeltObservations) != 112 {
 		t.Fatalf("combined board has %d observations", len(combined.BeltObservations))
 	}
 	if _, err = repo.SubmitSurvey(ctx, combined, nil); err != nil {
 		t.Fatalf("combined web board rejected: %v", err)
 	}
-	// Explicit unknowns remain NULL/NA, never a synthesized zero.
-	fish["0:2"] = "NA"
-	draft["fish"], _ = json.Marshal(fish)
+	// Only unassessed scientific percentages may be NA in a new v5 entry.
+	var impactsByCell map[string]string
+	if err = json.Unmarshal(draft["impact"], &impactsByCell); err != nil {
+		t.Fatal(err)
+	}
+	impactsByCell["5:2"] = "NA"
+	draft["impact"], _ = json.Marshal(impactsByCell)
 	draft["missingReason"] = json.RawMessage(`"Fixture: not recorded"`)
-	unknown := export("13:30")
+	unknown := export("13:30", "", 0)
 	unknownRes, err := repo.SubmitSurvey(ctx, unknown, nil)
 	if err != nil {
 		t.Fatalf("explicit NA rejected: %v", err)
 	}
 	mergeAndConfirmFixture(t, ctx, repo, unknownRes.EventDBID)
-	var value *int
+	var value *float64
 	var status string
-	if err = tx.QueryRow(ctx, `SELECT b.count,b.record_status FROM belt_observation b JOIN transect t ON t.id=b.transect_id JOIN taxon x ON x.id=b.taxon_id WHERE t.event_id=$1 AND x.name_en='Butterflyfish' AND COALESCE(x.size_class,'')='' AND b.segment=2`, unknownRes.EventID).Scan(&value, &status); err != nil || value != nil || status != "not_recorded" {
+	if err = tx.QueryRow(ctx, `SELECT b.raw_value::float8,b.record_status FROM impact_observation b JOIN transect t ON t.id=b.transect_id JOIN impact_type x ON x.id=b.impact_type_id WHERE t.event_id=$1 AND x.name_en='Bleaching (% of population)' AND b.segment=2`, unknownRes.EventID).Scan(&value, &status); err != nil || value != nil || status != "not_recorded" {
 		t.Fatalf("NA was converted: %v/%s/%v", value, status, err)
 	}
 }
