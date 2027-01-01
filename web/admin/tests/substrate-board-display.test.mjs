@@ -59,8 +59,8 @@ test('raw-only display retains original tokens and bleaching labels even for old
 
 test('corrected categories ignore stale raw tokens and health states remain distinct', async () => {
   const render = await board()
-  for (const [health, label] of [['bleached', '已白化'], ['not_bleached', '未白化'], [null, '未標記']]) {
-    const html = render([{...point('10'), substrate_code: 'HC', health_status: health}], false, 'raw', true)
-    assert.match(html, new RegExp(`data-board-raw="1" data-board-code="HC">1</span><small>${label}</small>`))
+  for (const [health, reviewed, label] of [['bleached', true, '已白化'], ['not_bleached', true, '未白化'], [null, false, '尚未核對'], [null, true, '未知（已核對）']]) {
+    const html = render([{...point('10'), substrate_code: 'HC', health_status: health, health_reviewed: reviewed}], false, 'raw', true)
+    assert.ok(html.includes(`data-board-raw="1" data-board-code="HC">1</span><small>${label}</small>`), label)
   }
 })
