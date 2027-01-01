@@ -143,6 +143,9 @@ func MergeFields(subs []EventSubmission) ([]MergeField, error) {
 			if points, ok := object["substrate_points"].([]any); ok {
 				for _, value := range points {
 					if point, ok := value.(map[string]any); ok {
+						if _, present := point["health_reviewed"]; !present {
+							point["health_reviewed"] = point["health_status"] != nil || point["is_bleached"] != nil
+						}
 						if _, present := point["disease_status"]; !present {
 							point["disease_status"] = nil
 						}

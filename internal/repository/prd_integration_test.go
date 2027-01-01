@@ -161,7 +161,7 @@ func TestPRDContentWorkflow(t *testing.T) {
 	if err != nil || len(publicSettings) != 1 {
 		t.Fatalf("settings read: %v %v", publicSettings, err)
 	}
-	c := service.PublicContentInput{Kind: "development", Status: "published", Data: service.ContentData{Title: "Draft fixture", Geometry: json.RawMessage(`{"type":"Point","coordinates":[121,25]}`), Timeline: []service.ContentTimeline{{Title: "Draft timeline", Precision: "unknown", SortOrder: 1}, {Title: "Published timeline", Date: "2026-10", Precision: "month", Published: true, SourceURL: "https://example.com/source"}}, Media: []service.ContentMedia{{URL: "https://example.com/hidden.png", Alt: "hidden"}, {URL: "https://example.com/public.png", Alt: "public", Published: true, Valid: true, Licensed: true}}}}
+	c := service.PublicContentInput{Kind: "development", Status: "published", Data: service.ContentData{Title: "Draft fixture", Developer: "驗收申請人", Geometry: json.RawMessage(`{"type":"Point","coordinates":[121,25]}`), Timeline: []service.ContentTimeline{{Title: "Draft timeline", Precision: "unknown", SortOrder: 1}, {Title: "Published timeline", Date: "2026-10", Precision: "month", Published: true, SourceURL: "https://example.com/source"}}, Media: []service.ContentMedia{{URL: "https://example.com/hidden.png", Alt: "hidden"}, {URL: "https://example.com/public.png", Alt: "public", Published: true, Valid: true, Licensed: true}}}}
 	saved, err := repo.SaveContent(ctx, 0, c, actor)
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +183,7 @@ func TestPRDContentWorkflow(t *testing.T) {
 	}
 	c.Version = saved.UpdatedAt
 	c.Status = "published"
+	c.Data.Developer = "編輯後的驗收申請人"
 	updated, err := repo.SaveContent(ctx, saved.ID, c, actor)
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +199,9 @@ func TestPRDContentWorkflow(t *testing.T) {
 			var d service.ContentData
 			if err = json.Unmarshal(r.Data, &d); err != nil {
 				t.Fatal(err)
+			}
+			if d.Developer != "編輯後的驗收申請人" {
+				t.Fatalf("developer round trip: %q", d.Developer)
 			}
 			if len(d.Timeline) != 1 || len(d.Media) != 1 {
 				t.Fatal("unpublished children exposed")

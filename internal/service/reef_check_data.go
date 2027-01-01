@@ -70,15 +70,16 @@ type ReefDataMetadata struct {
 }
 
 type ReefDataPoint struct {
-	DiseaseStatus *bool   `json:"disease_status"`
-	RawInputCode  *string `json:"raw_input_code,omitempty"`
-	ID            int64   `json:"id"`
-	Segment       int     `json:"segment"`
-	Position      float64 `json:"position_m"`
-	Layer         string  `json:"substrate_layer"`
-	Code          string  `json:"substrate_code"`
-	IsBleached    *bool   `json:"is_bleached"`
-	HealthStatus  *string `json:"health_status"`
+	HealthReviewed bool    `json:"health_reviewed"`
+	DiseaseStatus  *bool   `json:"disease_status"`
+	RawInputCode   *string `json:"raw_input_code,omitempty"`
+	ID             int64   `json:"id"`
+	Segment        int     `json:"segment"`
+	Position       float64 `json:"position_m"`
+	Layer          string  `json:"substrate_layer"`
+	Code           string  `json:"substrate_code"`
+	IsBleached     *bool   `json:"is_bleached"`
+	HealthStatus   *string `json:"health_status"`
 }
 
 type ReefBleachingRate struct {
@@ -389,6 +390,7 @@ type ReefCheckTransectInput struct {
 }
 
 type ReefCheckSubstratePointInput struct {
+	HealthReviewed *bool   `json:"health_reviewed,omitempty"`
 	DiseaseStatus  *bool   `json:"disease_status"`
 	RawInputCode   *string `json:"raw_input_code,omitempty"`
 	TransectKey    string  `json:"transect_key"`
@@ -531,26 +533,18 @@ func (s *ReefCheckSurveySubmission) Validate() error {
 			return bad("魚類調查必須指定 split 或 combined 體長模式")
 		}
 	}
-	validSubstrate := map[string]bool{
-		"NA": true, "HC": true, "HC-a": true, "HC-b": true, "HC-c": true,
-		"SC": true, "RKC": true, "NIA": true, "SP": true, "RC": true,
-		"RB": true, "SD": true, "SI": true, "OT": true,
-		"SI(HC)": true, "SI(SC)": true, "SI(RKC)": true, "SI(NIA)": true,
-		"SI(HC-a)": true, "SI(HC-b)": true, "SI(HC-c)": true,
-		"SI(SP)": true, "SI(RC)": true, "SI(RB)": true, "SI(SD)": true,
-	}
 	for _, p := range s.SubstratePoints {
 		if p.Segment < 1 || p.Segment > 4 || !finite(p.PositionM) || p.PositionM < 0 || p.PositionM > 100 {
 			return bad("底質點位置或段次無效")
 		}
-		if !validSubstrate[p.SubstrateCode] {
+		if !IsValidSubstrateCode(p.SubstrateCode) {
 			return bad(fmt.Sprintf("無效底質 canonical code %q", p.SubstrateCode))
 		}
 		if p.SubstrateLayer != "" && p.SubstrateLayer != "surface" && p.SubstrateLayer != "down" {
 			return bad("底質圖層必須為 surface 或 down")
 		}
 		bleachable := IsCoralPoint(p.SubstrateCode)
-		if (p.IsBleached != nil || p.DiseaseStatus != nil) && (!bleachable || p.SubstrateLayer == "down") {
+		if (p.IsBleached != nil || p.DiseaseStatus != nil || p.HealthReviewed != nil && *p.HealthReviewed) && (!bleachable || p.SubstrateLayer == "down") {
 			return bad("逐格健康標記只適用於表面或泥下 HC／SC 珊瑚")
 		}
 	}

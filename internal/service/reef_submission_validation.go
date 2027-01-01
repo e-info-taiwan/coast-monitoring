@@ -52,10 +52,6 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 			return bad("請指定魚類體長記錄模式")
 		}
 	}
-	validCode := map[string]bool{"HC": true, "HC-a": true, "HC-b": true, "HC-c": true, "SC": true, "RKC": true, "NIA": true, "SP": true, "RC": true, "RB": true, "SD": true, "SI": true, "OT": true, "NA": true}
-	for _, c := range []string{"HC", "HC-a", "HC-b", "HC-c", "SC", "RKC", "NIA", "SP", "RC", "RB", "SD"} {
-		validCode["SI("+c+")"] = true
-	}
 	positions := map[string]bool{}
 	counts := map[string]int{}
 	surface := map[float64]string{}
@@ -66,7 +62,7 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 		if (strings.HasPrefix(p.SubstrateCode, "HC-") || strings.HasPrefix(p.SubstrateCode, "SI(HC-")) && !classified[p.TransectKey] {
 			return bad("未分類硬珊瑚型態時請使用 HC")
 		}
-		if keys[p.TransectKey] != "line" || p.Segment < 1 || p.Segment > 4 || !finite(p.PositionM) || p.PositionM < float64((p.Segment-1)*25) || p.PositionM > float64((p.Segment-1)*25)+19.5 || p.PositionM*2 != float64(int(p.PositionM*2)) || p.SubstrateLayer != "surface" || !validCode[p.SubstrateCode] {
+		if keys[p.TransectKey] != "line" || p.Segment < 1 || p.Segment > 4 || !finite(p.PositionM) || p.PositionM < float64((p.Segment-1)*25) || p.PositionM > float64((p.Segment-1)*25)+19.5 || p.PositionM*2 != float64(int(p.PositionM*2)) || p.SubstrateLayer != "surface" || !IsValidSubstrateCode(p.SubstrateCode) {
 			return bad("底質位置、層或代碼無效")
 		}
 		key := fmt.Sprintf("%s:%g", p.TransectKey, p.PositionM)
@@ -194,7 +190,7 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 			canonical = "NA"
 			unknown = true
 		}
-		if !validCode[canonical] || surface[m.PositionM] != canonical || NormalizeEntrySubstrate(m.Canonical) != canonical {
+		if !IsValidSubstrateCode(canonical) || surface[m.PositionM] != canonical || NormalizeEntrySubstrate(m.Canonical) != canonical {
 			return bad("泥下與正式底質不一致")
 		}
 	}
@@ -203,4 +199,16 @@ func (s *ReefCheckSurveySubmission) validateObservations() error {
 	}
 	s.Status = "draft"
 	return nil
+}
+
+// IsValidSubstrateCode is shared by import and field-entry validation.
+func IsValidSubstrateCode(code string) bool {
+	if IsCoralPoint(code) {
+		return true
+	}
+	switch code {
+	case "RKC", "NIA", "SP", "RC", "RB", "SD", "SI", "OT", "NA", "SI(RKC)", "SI(NIA)", "SI(SP)", "SI(RC)", "SI(RB)", "SI(SD)":
+		return true
+	}
+	return false
 }

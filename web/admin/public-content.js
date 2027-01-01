@@ -16,7 +16,7 @@ export const PUBLIC_CONTENT_KINDS = [
   { kind: "activity", title: "活動行程", description: "珊瑚礁體檢、海洋講座與 EcoDriver 增能的活動資訊。" },
   { kind: "development", title: "海岸開發案", description: "開發案基本資料、邊界、事件時間軸與圖片授權。" },
   { kind: "profile", title: "樣點公開資訊／最新報告", description: "各樣點的公開介紹、圖片與最新報告連結。" },
-  { kind: "annotation", title: "樣點事件註記", description: "標註在樣點時間序列上的事件與查證來源。" },
+  { kind: "annotation", title: "環境事件", description: "管理環境事件起訖日期、受影響樣點與地點，以及查證來源。" },
   { kind: "chart", title: "樣點圖表／共用圖表", description: "設定公開頁面顯示的圖表類型、年份、深度與樣點。" },
   { kind: "audit", title: "公開內容稽核／匯入作業", description: "公開內容異動與資料匯入作業紀錄（唯讀）。", creatable: false, readOnly: true },
 ]

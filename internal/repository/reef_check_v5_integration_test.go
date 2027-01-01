@@ -85,6 +85,19 @@ func TestV5SubmissionScopeContinuationAndRoundTrip(t *testing.T) {
 						p.RawInputCode = v5Pointer("2")
 						p.HealthStatus = v5Pointer("not_bleached")
 					}
+					if i == 8 || i == 9 {
+						shape := "a"
+						if i == 9 {
+							shape = "c"
+						}
+						p.SubstrateCode = "SI(HC-" + shape + ")"
+						p.RawInputCode = v5Pointer("9" + shape)
+						p.HealthReviewed = v5Pointer(true)
+						p.DiseaseStatus = v5Pointer(false)
+						if i == 9 {
+							p.HealthStatus = v5Pointer("not_bleached")
+						}
+					}
 					sub.SubstratePoints = append(sub.SubstratePoints, p)
 				}
 			}
@@ -182,6 +195,13 @@ func TestV5SubmissionScopeContinuationAndRoundTrip(t *testing.T) {
 				t.Fatalf("line metadata lost: %+v", tr)
 			}
 			for _, p := range tr.Points {
+				if p.Code == "SI(HC-a)" && (p.RawInputCode == nil || *p.RawInputCode != "9a" || !p.HealthReviewed || p.HealthStatus != nil || p.IsBleached != nil || p.DiseaseStatus == nil || *p.DiseaseStatus) {
+					t.Fatalf("reviewed unknown changed: %+v", p)
+				}
+				if p.Code == "SI(HC-c)" && (p.RawInputCode == nil || *p.RawInputCode != "9c" || !p.HealthReviewed || p.HealthStatus == nil || *p.HealthStatus != "not_bleached") {
+					t.Fatalf("9c changed: %+v", p)
+				}
+
 				if p.Code == "SI(HC-b)" && (p.RawInputCode == nil || *p.RawInputCode != "9b" || p.DiseaseStatus == nil || !*p.DiseaseStatus || p.HealthStatus == nil || *p.HealthStatus != "bleached") {
 					t.Fatalf("mud point lost: %+v", p)
 				}
@@ -208,6 +228,10 @@ func TestV5SubmissionScopeContinuationAndRoundTrip(t *testing.T) {
 		t.Fatalf("reopen lost format/photos: %s/%d", snapshot.Format, len(snapshot.HandboardPhotos))
 	}
 	for _, p := range snapshot.SubstratePoints {
+		if p.SubstrateCode == "SI(HC-a)" && (p.HealthReviewed == nil || !*p.HealthReviewed || p.HealthStatus != nil || p.IsBleached != nil) {
+			t.Fatalf("unknown lost in reopen: %+v", p)
+		}
+
 		if p.SubstrateLayer == "surface" && p.RawInputCode == nil {
 			t.Fatal("reopen lost raw code")
 		}

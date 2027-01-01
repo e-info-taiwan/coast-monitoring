@@ -208,7 +208,7 @@ func (r ReefDataRepository) Update(ctx context.Context, id int, u service.ReefDa
 		var args []any
 		switch c.Kind {
 		case "point":
-			query = `UPDATE substrate_point SET substrate_code=$3,is_bleached=CASE WHEN $3 IN ('HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(SC)','SI(HC-a)','SI(HC-b)','SI(HC-c)') THEN is_bleached ELSE NULL END,disease_status=CASE WHEN $3 IN ('HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(SC)','SI(HC-a)','SI(HC-b)','SI(HC-c)') THEN disease_status ELSE NULL END WHERE transect_id=$1 AND id=$2`
+			query = `UPDATE substrate_point SET substrate_code=$3,is_bleached=CASE WHEN $3 IN ('HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(SC)','SI(HC-a)','SI(HC-b)','SI(HC-c)') THEN is_bleached ELSE NULL END,disease_status=CASE WHEN $3 IN ('HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(SC)','SI(HC-a)','SI(HC-b)','SI(HC-c)') THEN disease_status ELSE NULL END,health_reviewed=CASE WHEN $3 IN ('HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(SC)','SI(HC-a)','SI(HC-b)','SI(HC-c)') THEN health_reviewed ELSE false END WHERE transect_id=$1 AND id=$2`
 			args = []any{id, c.ID, c.Code}
 		case "bleaching":
 			query = `UPDATE substrate_bleaching SET hc_bleached_count=COALESCE($3,0),sc_bleached_count=COALESCE($4,0),hc_record_status=COALESCE(NULLIF($5,''),'recorded'),sc_record_status=COALESCE(NULLIF($6,''),'recorded') WHERE transect_id=$1 AND id=$2`
@@ -1630,14 +1630,14 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 				code = "NA"
 			}
 			_, err = exec.Exec(ctx, `
-				INSERT INTO substrate_point (transect_id, segment, position_m, substrate_code, substrate_layer, is_bleached, health_status,disease_status,raw_input_code)
-				VALUES ($1, $2, $3, $4, $5::substrate_layer, $6, $7,$8,$9)
+				INSERT INTO substrate_point (transect_id, segment, position_m, substrate_code, substrate_layer, is_bleached, health_status,disease_status,raw_input_code,health_reviewed)
+				VALUES ($1, $2, $3, $4, $5::substrate_layer, $6, $7,$8,$9,COALESCE($10,false))
 				ON CONFLICT (transect_id, position_m, substrate_layer) DO UPDATE SET
 					substrate_code = EXCLUDED.substrate_code,
 					segment = EXCLUDED.segment,
 					is_bleached = EXCLUDED.is_bleached,
-					health_status = EXCLUDED.health_status,disease_status=EXCLUDED.disease_status,raw_input_code=EXCLUDED.raw_input_code
-			`, lineID, p.Segment, p.PositionM, code, layer, p.IsBleached, p.HealthStatus, p.DiseaseStatus, p.RawInputCode)
+					health_status = EXCLUDED.health_status,disease_status=EXCLUDED.disease_status,raw_input_code=EXCLUDED.raw_input_code,health_reviewed=EXCLUDED.health_reviewed
+			`, lineID, p.Segment, p.PositionM, code, layer, p.IsBleached, p.HealthStatus, p.DiseaseStatus, p.RawInputCode, p.HealthReviewed)
 			if err != nil {
 				return service.ReefCheckSubmissionResult{}, translateError(err)
 			}

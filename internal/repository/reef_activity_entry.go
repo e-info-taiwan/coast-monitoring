@@ -84,6 +84,20 @@ func summarizeEntrySources(event *service.ReefActivityEntryEvent, sources []serv
 		}
 		return list
 	}
+	conditionsConflicted := map[string]bool{}
+	common := func(key string, dest **float64, value *float64) {
+		if value == nil || conditionsConflicted[key] {
+			return
+		}
+		if *dest != nil && **dest != *value {
+			*dest = nil
+			conditionsConflicted[key] = true
+			event.HasConflicts = true
+			return
+		}
+		v := *value
+		*dest = &v
+	}
 	for _, source := range sources {
 		var payload service.ReefCheckSurveySubmission
 		if err := json.Unmarshal(source.Payload, &payload); err != nil {
@@ -95,6 +109,16 @@ func summarizeEntrySources(event *service.ReefActivityEntryEvent, sources []serv
 		}
 		seen := map[string]bool{}
 		for _, t := range payload.Transects {
+			common("water", &event.WaterTempC, t.WaterTempC)
+			min, max := t.VisibilityMinM, t.VisibilityMaxM
+			if min == nil {
+				min = t.VisibilityM
+			}
+			if max == nil {
+				max = t.VisibilityM
+			}
+			common("visibility_min", &event.VisibilityMinM, min)
+			common("visibility_max", &event.VisibilityMaxM, max)
 			m, ok := event.Methods[t.Method]
 			if !ok || seen[t.Method] {
 				continue

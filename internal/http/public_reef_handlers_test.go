@@ -35,9 +35,10 @@ func (f *prdPublicReefFake) PublicSeries(ctx context.Context, _ int, filter serv
 
 func TestPRD20261104C09SeriesCSVPreservesEventsAndMissingValues(t *testing.T) {
 	zero := 0.0
+	activityID := 42
 	morning, afternoon := "09:00", "14:00"
 	fake := &prdPublicReefFake{rows: []service.PublicReefSeries{
-		{SiteID: 1, EventID: "A-0900", Date: "2026-11-04", Time: &morning, Depth: 5, Chart: "taxa", Value: &zero, N: 4, Status: "ok", Unit: "individuals_per_100m2"},
+		{ActivityID: &activityID, ActivityType: "ecodiver", SiteID: 1, EventID: "A-0900", Date: "2026-11-04", Time: &morning, Depth: 5, Chart: "taxa", Value: &zero, N: 4, Status: "ok", Unit: "individuals_per_100m2"},
 		{SiteID: 1, EventID: "A-1400", Date: "2026-11-04", Time: &afternoon, Depth: 5, Chart: "taxa", N: 0, MissingReason: "not_recorded", Unit: "individuals_per_100m2"},
 	}}
 	h := &PublicHandlers{Reef: fake}
@@ -64,6 +65,9 @@ func TestPRD20261104C09SeriesCSVPreservesEventsAndMissingValues(t *testing.T) {
 	if err := json.Unmarshal(j.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(j.Body.String(), `"observations"`) || strings.Contains(j.Body.String(), `"site_snapshot"`) {
+		t.Fatal("Site Form details exposed publicly")
+	}
 	if !reflect.DeepEqual(response.Series, fake.rows) {
 		t.Fatalf("JSON changed rows: %+v", response.Series)
 	}
@@ -78,10 +82,13 @@ func TestPRD20261104C09SeriesCSVPreservesEventsAndMissingValues(t *testing.T) {
 	for i, key := range rows[0] {
 		index[key] = i
 	}
-	for _, key := range []string{"event_id", "event_time", "value", "n", "missing_reason", "unit"} {
+	for _, key := range []string{"event_id", "event_time", "value", "n", "missing_reason", "unit", "activity_id", "activity_type"} {
 		if _, ok := index[key]; !ok {
 			t.Fatalf("missing CSV field %s", key)
 		}
+	}
+	if rows[1][index["activity_id"]] != "42" || rows[1][index["activity_type"]] != "ecodiver" || rows[2][index["activity_id"]] != "" || rows[2][index["activity_type"]] != "" {
+		t.Fatal("activity type lost or inferred for unlinked event")
 	}
 	if rows[1][index["event_id"]] != "A-0900" || rows[2][index["event_id"]] != "A-1400" || rows[2][index["event_time"]] != "14:00" {
 		t.Fatal("same-day events merged or time lost")

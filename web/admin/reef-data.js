@@ -498,9 +498,9 @@ export function createReefData({ apiFetch, onCount, onManageActivities, onReview
       const desc = [code, codes.get(code)?.name_zh, display.note].filter(Boolean).join(" · ")
       const raw = display.token
       let health = ""
-      if (pointMarks && surface && ["HC", "HC-a", "HC-b", "HC-c", "SC"].includes(code)) {
+      if (pointMarks && surface && ["HC", "HC-a", "HC-b", "HC-c", "SC", "SI(HC)", "SI(HC-a)", "SI(HC-b)", "SI(HC-c)", "SI(SC)"].includes(code)) {
         const status = point.health_status ?? (point.is_bleached == null ? null : point.is_bleached ? "bleached" : "not_bleached")
-        health = `<small>${status === "bleached" ? "已白化" : status === "not_bleached" ? "未白化" : "未標記"}</small>`
+        health = `<small>${status === "bleached" ? "已白化" : status === "not_bleached" ? "未白化" : point.health_reviewed ? "未知（已核對）" : "尚未核對"}${point.disease_status === true ? " · 疾病" : point.disease_status === false ? " · 未記錄疾病" : ""}</small>`
       }
       return `<span title="${esc(desc)}" aria-label="${esc(label + "：" + desc)}" ${displayAttrs(raw, code)}>${esc(showCode ? code : raw)}</span>${health}`
     }

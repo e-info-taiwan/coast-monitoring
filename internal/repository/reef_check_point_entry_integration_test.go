@@ -82,7 +82,17 @@ func TestPointEntryPreservesPublicationAndHistoricalTotals(t *testing.T) {
 	if err = repo.SetPublication(ctx, res.EventDBID, "published", actor); err != nil {
 		t.Fatalf("complete point entry could not publish: %v", err)
 	}
-	if _, err = tx.Exec(ctx, `UPDATE substrate_point SET is_bleached=NULL WHERE transect_id=$1 AND position_m=0`, detail.Transects[0].ID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE substrate_point SET is_bleached=NULL,health_reviewed=true WHERE transect_id=$1 AND position_m=0`, detail.Transects[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.SetPublication(ctx, res.EventDBID, "published", actor); err != nil {
+		t.Fatalf("reviewed unknown blocked: %v", err)
+	}
+	var unknownTotal *int
+	if err = tx.QueryRow(ctx, `SELECT derived_hc_bleached_point_count FROM substrate_bleaching_point_summary WHERE transect_id=$1 AND segment=1`, detail.Transects[0].ID).Scan(&unknownTotal); err != nil || unknownTotal != nil {
+		t.Fatalf("unknown became zero: %v %v", unknownTotal, err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE substrate_point SET is_bleached=NULL,health_reviewed=false WHERE transect_id=$1 AND position_m=0`, detail.Transects[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = repo.SetPublication(ctx, res.EventDBID, "published", actor); !errors.Is(err, service.ErrValidation) {

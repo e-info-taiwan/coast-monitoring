@@ -111,25 +111,7 @@ func (h *PublicHandlers) Series(w http.ResponseWriter, r *http.Request) {
 		writeReefCSV(w, data)
 		return
 	}
-	observations := []service.PublicObservationInfo{}
-	if store, ok := h.Reef.(interface {
-		PublicObservationInfo(context.Context, int, []string) ([]service.PublicObservationInfo, error)
-	}); ok {
-		ids := []string{}
-		seen := map[string]bool{}
-		for _, row := range data {
-			if !seen[row.EventID] {
-				ids = append(ids, row.EventID)
-				seen[row.EventID] = true
-			}
-		}
-		observations, err = store.PublicObservationInfo(r.Context(), id, ids)
-		if err != nil {
-			writePublicQueryError(w, err, "調查資訊載入失敗")
-			return
-		}
-	}
-	writeJSON(w, 200, map[string]any{"site_id": id, "filters": f, "pagination": page, "series": data, "availability": len(data) > 0, "observations": observations})
+	writeJSON(w, 200, map[string]any{"site_id": id, "filters": f, "pagination": page, "series": data, "availability": len(data) > 0})
 }
 func (h *PublicHandlers) Compare(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

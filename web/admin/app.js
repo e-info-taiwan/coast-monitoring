@@ -498,7 +498,7 @@ function keyFromHash() {
   try {
     let key = decodeURIComponent(window.location.hash.slice(1))
     if(key===`${PUBLIC_CONTENT_PREFIX}event`)key=REEF_DATA_KEY
-    if(["profile","annotation","chart"].some(kind=>key===`${PUBLIC_CONTENT_PREFIX}${kind}`))key="sites"
+    if(["profile","chart"].some(kind=>key===`${PUBLIC_CONTENT_PREFIX}${kind}`))key="sites"
     return isKnownKey(key) && canSeeNav(key) ? key : ""
   } catch (_) {
     return ""
@@ -922,7 +922,7 @@ function renderSidebar() {
     },
     {
       title: "公開內容管理",
-      items: PUBLIC_CONTENT_KINDS.filter(x=>!["profile","annotation","chart","event"].includes(x.kind)).map(({ kind, title }) => ({ key: `${PUBLIC_CONTENT_PREFIX}${kind}`, title, count: null })),
+      items: PUBLIC_CONTENT_KINDS.filter(x=>!["profile","chart","event"].includes(x.kind)).map(({ kind, title }) => ({ key: `${PUBLIC_CONTENT_PREFIX}${kind}`, title, count: null })),
     },
     {
       title: "Reef Check 字典設定",

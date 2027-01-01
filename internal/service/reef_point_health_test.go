@@ -40,3 +40,32 @@ func TestPointHealthStatusValidationAndLegacyCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewedUnknownBleachingIsIndependentOfDisease(t *testing.T) {
+	for _, disease := range []*bool{nil, dataPtr(false), dataPtr(true)} {
+		for _, reviewed := range []*bool{nil, dataPtr(false), dataPtr(true)} {
+			s := tabletFixture()
+			s.Format = "reefcheck-web-v5"
+			s.EntryMetadata = ReefCheckEntryMetadata{EndTime: "10:30", DestructiveStorm: dataPtr(false), Weather: "Sunny"}
+			s.Transects[0].WaterTempC = dataPtr(26.0)
+			s.Transects[0].VisibilityM = dataPtr(10.0)
+			for i := range s.SubstratePoints {
+				s.SubstratePoints[i].RawInputCode = dataPtr("1")
+				s.SubstratePoints[i].HealthStatus = dataPtr("not_bleached")
+			}
+			p := &s.SubstratePoints[0]
+			p.IsBleached = nil
+			p.HealthStatus = nil
+			p.HealthReviewed = reviewed
+			p.DiseaseStatus = disease
+			// Exercise point review after the normal HTTP/photo metadata validation.
+			err := s.validateTabletEntry()
+			if (err == nil) != (reviewed != nil && *reviewed) {
+				t.Fatalf("reviewed=%v disease=%v err=%v", reviewed, disease, err)
+			}
+			if p.HealthStatus != nil || p.IsBleached != nil {
+				t.Fatal("unknown became negative")
+			}
+		}
+	}
+}

@@ -67,6 +67,7 @@ func (r ReefDataRepository) LocationDisplay(ctx context.Context, id int, admin b
 		if !admin {
 			for i := range sites {
 				sites[i].HistoricalAliases = nil
+				sites[i].SiteDefaults = nil
 			}
 		}
 		out.Sites = sites

@@ -27,6 +27,13 @@ func (p *ReefCheckSubstratePointInput) normalizeHealthStatus() error {
 		}
 		p.HealthStatus = &status
 	}
+	if p.HealthStatus != nil {
+		if p.HealthReviewed != nil && !*p.HealthReviewed {
+			return fmt.Errorf("%w: 已填白化狀態不可標記為尚未核對", ErrValidation)
+		}
+		reviewed := true
+		p.HealthReviewed = &reviewed
+	}
 	return nil
 }
 

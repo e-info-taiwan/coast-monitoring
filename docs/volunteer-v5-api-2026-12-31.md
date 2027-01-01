@@ -30,6 +30,9 @@
   "survey_date": "2026-12-29",
   "event_time": "09:30",
   "depth_m": 5,
+  "water_temp_c": 26.5,
+  "visibility_min_m": 10,
+  "visibility_max_m": 10,
   "publication_status": "draft",
   "review_status": "pending",
   "identity_review_pending": false,
@@ -51,6 +54,7 @@
 - 以目前輪次、未被後繼修正取代的投稿為準，不計舊輪次及被取代來源。已發布／歷史氣瓶沒有目前投稿時，由既有方法產生狀態；這種方法的 submission_count 可以是 0。
 - `can_continue` 代表尚有未提交的方法。`identity_review_pending` 表示時間差異等氣瓶歸屬尚待管理員確認，不可在前端自行合併。
 - `has_conflicts` 表示目前來源內容有差異，交給既有後台核對。若共同 entry_metadata 有衝突，省略該欄而不任選一份帶入。
+- `water_temp_c`、`visibility_min_m`、`visibility_max_m` 可帶入新方法；沒有資料時為 null。各來源／方法的值有衝突時，該欄回傳 null 並設 has_conflicts=true，不任選一值。
 - 只回傳續填需要的調查人員姓名、基本資料與狀態，不回傳已填觀測數值、照片 ID、Email、帳號 ID 或活動代碼。姓名列表不代表人員主檔合併。
 
 ## 2. 接續提交未完成的方法
@@ -79,3 +83,43 @@
 - 新增 migration `000041_v5_entry_roundtrip.sql`，讓白化摘要使用明確的 point_marks 模式；歷史手填白化維持原值。
 - 每個方法保留自身 entry_format；同一氣瓶混合 v4／v5 時，各自用對應記錄板驗證，不強迫舊 v4 補填 v5 新項目。此欄由後端指定，前端不必傳入。
 - 整合測試包含真實照片上傳、三方法分次投稿、兩人核對與發布、資料讀回、v4／v5 混合、來源衝突、時間歸屬、跨活動／範圍隔離、封存／停用／到期／舊代碼拒絕。所有測試資料留在隔離測試資料庫。
+
+
+## 4. 2027-01-01：逐點白化未知與核對狀態
+
+`substrate_points[].health_reviewed` 為布林值，與 `health_status`、`disease_status` 分開保存。正式 v5 珊瑚點（含泥下 HC／SC）契約：
+
+| health_status | health_reviewed | 結果 |
+| --- | --- | --- |
+| `"bleached"` | true 或省略 | 已白化；後端補為已核對 |
+| `"not_bleached"` | true 或省略 | 已確認未白化；後端補為已核對 |
+| null | true | 已核對但未知，允許提交，白化保留 null |
+| null | false 或省略 | 尚未核對，拒絕正式提交 |
+
+已提供明確白化狀態卻同時傳 `health_reviewed:false` 會拒絕。舊相容欄位 `is_bleached` 若提供，必須與 health_status 一致；未知請同時省略或傳 null，不得帶 false。
+
+疾病可獨立傳 true、false 或 null，不代替白化核對。v4 舊資料的疾病標記相容邏輯保留；v5 不需勾選疾病來保存未知。整張記錄板核對完成時，前端應逐一為已核對珊瑚點設定 health_reviewed=true，不能只送未知的 null。
+
+範例（其餘必填欄位略）：
+
+```json
+{"transect_key":"line","segment":1,"position_m":4,"substrate_layer":"surface","substrate_code":"SI(HC-a)","raw_input_code":"9a","health_status":null,"is_bleached":null,"health_reviewed":true,"disease_status":false}
+```
+
+migration `000042_point_health_review.sql` 新增核對欄位，僅將既有明確白化狀態標記已核對，不把歷史未知改成未白化。管理端及重新開啟投稿會回傳 health_reviewed。9a／9b／9c 保留 raw_input_code，canonical 為 SI(HC-a/b/c)；主要底質統計計 SI，排除於表面 HC、活珊瑚及表面硬珊瑚型態比例。TaiBIF 未知健康狀態匯出 NA；疾病獨立保存，該格式單一健康欄的既有 Disease 優先規則不變。
+
+## 5. 公開 Site Form 契約調整
+
+公開 `/api/public/reef-check/sites` 與 locations 的 display／series 巢狀 sites 不再回傳 site_defaults。公開 sites/{id}/series 不再回傳 observations 區塊。圖表 series、event_id、日期、時間、深度、篩選、分頁及 CSV 保留。entry-sites、管理端、歷史快照及三種指定匯出維持原資料，不刪除資料庫欄位。
+
+## 6. 驗收範圍與待提供資料
+
+後端隔離整合測試使用程式產生的 v5 fixture，涵蓋上傳、活動驗證、分次投稿、回執、管理端讀回、泥下型態與已核對未知。這不等同於新版前端實際產生 payload 的整合驗收。
+
+提供的 `/Users/hcchien/e-info/coast-monitoring-website` 目前 main 為 1139ca6，未找到 v5 填報程式。需要新版填報檔名／分支，以及分體長、不分體長兩種正式記錄板完整列清單，才能對齊固定 entry_row_id、config、投稿驗證與資料庫完整性檢查。不以圖表物種清單推定正式輸入列，不替總數拆級距或補零。本次未宣稱兩種新版魚類記錄板已完成。
+
+歷史活動類型只來自明確的 event.activity_id → public_content.data.recruitment_type 關聯。未關聯資料維持未知；補資料需提供 event_db_id 或完整場次識別、對應 activity_id、可靠的調查類型及來源，不由標題或日期推測。
+
+環境事件支援起訖日期、四種事件類型、多樣點／多地點、摘要、來源及發布狀態；公開回傳 affected_sites（id/name_zh）及 affected_locations（id/name）。後台獨立「環境事件」入口已補回。
+
+開發商 CRUD／發布／公開讀回已驗證；測試機新增案例 #175「【驗收測試 2027-01-01】開發商欄位（非真實開發案）」，developer 為「驗收用虛構申請人（已驗證編輯）」。舊案沒有來源者維持原值。

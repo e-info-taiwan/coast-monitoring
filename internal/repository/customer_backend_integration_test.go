@@ -66,7 +66,7 @@ func TestCustomerBackendRosterHistoryStatisticsAndArchives(t *testing.T) {
 		var v map[string]any
 		must(json.Unmarshal(raw, &v))
 		found[int(v["id"].(float64))] = v
-		if bytes.Contains(raw, []byte("PrivateAlias")) || bytes.Contains(raw, []byte("private@example.invalid")) {
+		if bytes.Contains(raw, []byte("site_defaults")) || bytes.Contains(raw, []byte("PrivateAlias")) || bytes.Contains(raw, []byte("private@example.invalid")) {
 			t.Fatal("public roster leaked private fields")
 		}
 	}
@@ -119,11 +119,120 @@ func TestCustomerBackendRosterHistoryStatisticsAndArchives(t *testing.T) {
 	loc, err := repo.LocationSeries(ctx, loc2, f, 0, []string{"substrate_cover"})
 	must(err)
 	verify(loc.Charts[0].Series, "HC")
-	metadata, err := repo.PublicObservationInfo(ctx, site, []string{"spec-1"})
+	for _, public := range []bool{true, false} {
+		display, e := repo.LocationDisplay(ctx, loc2, !public)
+		must(e)
+		encoded, e := json.Marshal(display)
+		must(e)
+		if public && bytes.Contains(encoded, []byte("site_defaults")) {
+			t.Fatal("public location leaked defaults")
+		}
+		if !public && !bytes.Contains(encoded, []byte("site_defaults")) {
+			t.Fatal("admin defaults lost")
+		}
+	}
+	encoded, e := json.Marshal(loc)
+	must(e)
+	if bytes.Contains(encoded, []byte("site_defaults")) {
+		t.Fatal("public location series leaked defaults")
+	}
+
+	metadata, err := repo.Event(ctx, first)
 	must(err)
-	if len(metadata) != 1 || metadata[0].SiteSnapshot.Country != "Historic country" {
+	if metadata.Event.EntryMetadata == nil || metadata.Event.EntryMetadata.SiteSnapshot == nil || metadata.Event.EntryMetadata.SiteSnapshot.Country != "Historic country" {
 		t.Fatal("historical snapshot replaced with current defaults")
 	}
+	// Explicit activity linkage is the only source of survey type, on both APIs.
+	for _, kind := range []string{"reef_check", "ecodiver"} {
+		var activityID int
+		scan(`INSERT INTO public_content(kind,data) VALUES('activity',jsonb_build_object('title','Uninformative title','recruitment_type',$1::text)) RETURNING id`, &activityID, kind)
+		exec(`UPDATE event SET activity_id=$1,publication_status='published' WHERE id=$2`, activityID, first)
+		series, e := repo.PublicSeries(ctx, site, f)
+		must(e)
+		location, e := repo.LocationSeries(ctx, loc2, f, 0, []string{"substrate_cover"})
+		must(e)
+		for _, rows := range [][]service.PublicReefSeries{series, location.Charts[0].Series} {
+			if len(rows) == 0 {
+				t.Fatal("missing linked series")
+			}
+			for _, row := range rows {
+				if row.ActivityID == nil || *row.ActivityID != activityID || row.ActivityType != kind {
+					t.Fatalf("activity link lost: %+v", row)
+				}
+			}
+		}
+	}
+	// Environmental scopes include explicit sites and all members of selected locations.
+	var actor string
+	scan(`INSERT INTO users(email,name,role) VALUES('scope-fixture@example.invalid','Fixture','admin') RETURNING id::text`, &actor)
+	exec(`INSERT INTO reef_location_site VALUES($1,$2)`, loc2, empty)
+	for i, scope := range []service.ContentData{
+		{SiteIDs: []int{site}},
+		{SiteIDs: []int{site, empty}, LocationIDs: []int{loc1, loc2}},
+		{LocationIDs: []int{loc2}},
+	} {
+		scope.Title = fmt.Sprintf("驗收環境事件 %d", i)
+		scope.Date = "2026-12-29"
+		scope.EndDate = "2026-12-30"
+		scope.EventType = "typhoon"
+		scope.Summary = "純測試資料"
+		scope.SourceURL = "https://example.invalid/test-fixture"
+		input := service.PublicContentInput{Kind: "annotation", Status: "published", Data: scope}
+		created, e := repo.SaveContent(ctx, 0, input, actor)
+		must(e)
+		rows, e := repo.ListContent(ctx, "annotation", true)
+		must(e)
+		for _, r := range rows {
+			if r.ID == created.ID {
+				t.Fatal("annotation draft exposed")
+			}
+		}
+		input.Version = created.UpdatedAt
+		_, e = repo.SaveContent(ctx, created.ID, input, actor)
+		must(e)
+		rows, e = repo.ListContent(ctx, "annotation", true)
+		must(e)
+		found := false
+		for _, r := range rows {
+			if r.ID != created.ID {
+				continue
+			}
+			found = true
+			var data struct {
+				service.ContentData
+				AffectedSites []struct {
+					ID   int
+					Name string `json:"name_zh"`
+				} `json:"affected_sites"`
+				AffectedLocations []struct {
+					ID   int
+					Name string
+				} `json:"affected_locations"`
+			}
+			must(json.Unmarshal(r.Data, &data))
+			wantSites := 2
+			if i == 0 {
+				wantSites = 1
+			}
+			if len(data.AffectedSites) != wantSites || len(data.AffectedLocations) != 2 || data.Date != scope.Date || data.EndDate != scope.EndDate || data.Summary != scope.Summary || data.EventType != scope.EventType || data.SourceURL != scope.SourceURL {
+				t.Fatalf("annotation scope/metadata lost: %s", r.Data)
+			}
+			for _, v := range data.AffectedSites {
+				if v.Name == "" {
+					t.Fatal("missing site name")
+				}
+			}
+			for _, v := range data.AffectedLocations {
+				if v.Name == "" {
+					t.Fatal("missing location name")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("published annotation absent")
+		}
+	}
+
 	// Plain HC excludes only the whole-event morphology chart.
 	exec(`UPDATE substrate_point SET substrate_code='HC' WHERE transect_id=$1 AND segment=1 AND position_m=0`, line)
 	exec(`UPDATE event SET publication_status='published' WHERE id=$1`, first)

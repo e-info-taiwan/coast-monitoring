@@ -189,7 +189,7 @@ func (s *ReefCheckSurveySubmission) validateTabletEntry() error {
 				}
 			}
 			coral := IsCoralPoint(p.SubstrateCode)
-			if coral && p.HealthStatus == nil && (p.DiseaseStatus == nil || !*p.DiseaseStatus) {
+			if coral && p.HealthStatus == nil && (p.HealthReviewed == nil || !*p.HealthReviewed) && (s.Format == "reefcheck-web-v5" || p.DiseaseStatus == nil || !*p.DiseaseStatus) {
 				return bad("珊瑚點缺少白化核對")
 			}
 			if morphology == "general" && (strings.HasPrefix(p.SubstrateCode, "HC-") || strings.HasPrefix(p.SubstrateCode, "SI(HC-")) {

@@ -183,3 +183,35 @@ func TestTaiBIFPointDiseaseDoesNotInventHealthyHistory(t *testing.T) {
 		t.Fatal("point disease/unknown lost", sheet["K2"], sheet["K3"], sheet["K4"])
 	}
 }
+
+func TestTaiBIFMudMorphologyReviewedUnknownAndDisease(t *testing.T) {
+	d := templateFixture()
+	cases := []struct {
+		raw, code, status, want string
+		disease                 *bool
+	}{
+		{"9a", "SI(HC-a)", "", "NA", nil},
+		{"9b", "SI(HC-b)", "bleached", "Bleached", nil},
+		{"9c", "SI(HC-c)", "not_bleached", "Normal", nil},
+		{"9a", "SI(HC-a)", "", "Disease", func() *bool { v := true; return &v }()},
+	}
+	d.Transects[0].Points = nil
+	for i, c := range cases {
+		p := service.ReefDataPoint{Segment: 1, Position: float64(i) / 2, Layer: "surface", Code: c.code, RawInputCode: &c.raw, HealthReviewed: true, DiseaseStatus: c.disease}
+		if c.status != "" {
+			p.HealthStatus = &c.status
+		}
+		d.Transects[0].Points = append(d.Transects[0].Points, p)
+	}
+	raw, err := taiLine(buildEventData(d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := cells(t, readWorkbook(t, raw)["xl/worksheets/sheet1.xml"])
+	for i, c := range cases {
+		row := fmt.Sprint(i + 2)
+		if sheet["G"+row].Text != c.raw || sheet["H"+row].Text != "SI" || sheet["I"+row].Text != string(c.raw[1]) || sheet["J"+row].Text != "HC" || sheet["K"+row].Text != c.want {
+			t.Fatalf("mud export mismatch %s: %+v %+v %+v %+v %+v", c.raw, sheet["G"+row], sheet["H"+row], sheet["I"+row], sheet["J"+row], sheet["K"+row])
+		}
+	}
+}

@@ -18,6 +18,9 @@ type ReefActivityMethodState struct {
 // Submission status is distinct from staff review/publication. No observation
 // arrays, photo IDs, access codes, account IDs or contact details are returned.
 type ReefActivityEntryEvent struct {
+	WaterTempC       *float64                           `json:"water_temp_c"`
+	VisibilityMinM   *float64                           `json:"visibility_min_m"`
+	VisibilityMaxM   *float64                           `json:"visibility_max_m"`
 	EventDBID        int                                `json:"event_db_id"`
 	EventID          string                             `json:"event_id"`
 	SiteID           int                                `json:"site_id"`

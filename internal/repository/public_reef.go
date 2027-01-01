@@ -16,7 +16,7 @@ func (r ReefDataRepository) PublicSites(ctx context.Context, f service.PublicRee
 	if f.BBox == nil {
 		f.BBox = []float64{}
 	}
-	rows, err := r.db.Query(ctx, `SELECT jsonb_build_object('id',p.id,'slug',p.id::text,'name_zh',p.name_zh,'name_en',p.name_en,'site_code',p.site_code,'site_defaults',p.site_defaults,'reef_location_id',p.reef_location_id,'reef_location_name',(SELECT name FROM reef_location WHERE id=p.reef_location_id),'region',p.region,'county',p.county,'location',p.location,'latitude',p.latitude,'longitude',p.longitude,'reef_locations',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',l.id,'name',l.name) ORDER BY l.id) FROM reef_location_site m JOIN reef_location l ON l.id=m.location_id WHERE m.site_id=p.id),'[]'::jsonb),'event_count',count(DISTINCT e.id),'survey_count',count(DISTINCT s.id) FILTER(WHERE e.id IS NOT NULL),'first_survey_date',min(e.survey_date),'latest_survey_date',max(e.survey_date),'data_updated_at',max(e.updated_at))
+	rows, err := r.db.Query(ctx, `SELECT jsonb_build_object('id',p.id,'slug',p.id::text,'name_zh',p.name_zh,'name_en',p.name_en,'site_code',p.site_code,'reef_location_id',p.reef_location_id,'reef_location_name',(SELECT name FROM reef_location WHERE id=p.reef_location_id),'region',p.region,'county',p.county,'location',p.location,'latitude',p.latitude,'longitude',p.longitude,'reef_locations',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',l.id,'name',l.name) ORDER BY l.id) FROM reef_location_site m JOIN reef_location l ON l.id=m.location_id WHERE m.site_id=p.id),'[]'::jsonb),'event_count',count(DISTINCT e.id),'survey_count',count(DISTINCT s.id) FILTER(WHERE e.id IS NOT NULL),'first_survey_date',min(e.survey_date),'latest_survey_date',max(e.survey_date),'data_updated_at',max(e.updated_at))
  FROM site p LEFT JOIN survey s ON s.site_id=p.id LEFT JOIN event e ON e.survey_id=s.id
  AND e.publication_status='published' AND extract(year FROM e.survey_date) BETWEEN $1 AND $2 AND ($3::numeric IS NULL OR e.depth_m=$3)
  AND ($4='' OR EXISTS(SELECT 1 FROM transect t WHERE t.event_id=e.event_id AND t.method::text=$4)) WHERE p.is_active AND p.is_approved AND (cardinality($5::float8[])=0 OR (p.longitude BETWEEN ($5::float8[])[1] AND ($5::float8[])[3] AND p.latitude BETWEEN ($5::float8[])[2] AND ($5::float8[])[4])) GROUP BY p.id ORDER BY p.name_zh LIMIT 1000`, f.FromYear, f.ToYear, f.Depth, f.Method, f.BBox)
@@ -28,22 +28,6 @@ func (r ReefDataRepository) PublicSites(ctx context.Context, f service.PublicRee
 	for rows.Next() {
 		var raw json.RawMessage
 		if err = rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var item map[string]json.RawMessage
-		if err = json.Unmarshal(raw, &item); err != nil {
-			return nil, err
-		}
-		var defaults service.SiteDefaults
-		if err = json.Unmarshal(item["site_defaults"], &defaults); err != nil {
-			return nil, err
-		}
-		item["site_defaults"], err = json.Marshal(defaults)
-		if err != nil {
-			return nil, err
-		}
-		raw, err = json.Marshal(item)
-		if err != nil {
 			return nil, err
 		}
 		out = append(out, raw)

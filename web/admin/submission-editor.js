@@ -10,7 +10,7 @@ export function renderSubmissionEditor(host,review,source,pathLabel,apiFetch,onS
  const valueOf=f=>f.choices.find(c=>c.submission_id===source.id).value
  const numeric=f=>siteDefaultFields.some(x=>x[2]==='number'&&f.path==='/entry_metadata/site_snapshot/'+x[0])||typeof valueOf(f)==='number'||/\/(count|raw_value|latitude|longitude|air_temperature_c|water_temp_c|depth_m|bleached_points|visibility_m|visibility_min_m|visibility_max_m)$/.test(f.path)
  const defaultField=f=>f.path.startsWith("/entry_metadata/site_snapshot/")?siteDefaultFields.find(x=>x[0]===f.path.split("/").at(-1)):null
- const bool=f=>defaultField(f)?.[2]==='boolean'||typeof valueOf(f)==='boolean'||/\/(classify_hard_coral|disease_status|destructive_storm|best_reef|protected|protection_enforced)$/.test(f.path)
+ const bool=f=>defaultField(f)?.[2]==='boolean'||typeof valueOf(f)==='boolean'||/\/(classify_hard_coral|health_reviewed|disease_status|destructive_storm|best_reef|protected|protection_enforced)$/.test(f.path)
  function input(f,i){const value=valueOf(f),key=f.path.split('/').at(-1);let options=choices[key];const spec=defaultField(f);if(Array.isArray(spec?.[2])&&!spec?.[3])options=[['','未記錄'],...spec[2].map(v=>[v,v])]
   if(key==='substrate_code')options=['NA','HC','HC-a','HC-b','HC-c','SC','RKC','NIA','SP','RC','RB','SD','SI','OT','SI(HC)','SI(HC-a)','SI(HC-b)','SI(HC-c)','SI(SC)','SI(RKC)','SI(NIA)','SI(SP)','SI(RC)','SI(RB)','SI(SD)'].map(v=>[v,v==='NA'?'未記錄（NA）':substrateDisplay({substrate_code:v,raw_input_code:fields.find(x=>x.path===f.path.replace(/substrate_code$/,'raw_input_code'))?.choices.find(c=>c.submission_id===source.id)?.value}).token])
   if(bool(f))options=[['','未記錄'],['true','是'],['false','否']]
@@ -36,7 +36,7 @@ export function renderSubmissionEditor(host,review,source,pathLabel,apiFetch,onS
     if(/\/(count|raw_value|bleached_points)$/.test(f.path))assign(prefix+'/record_status',parsed===null?'not_recorded':'recorded')
     if(f.path.endsWith('/record_status')&&parsed==='not_recorded')for(const k of ['count','raw_value','bleached_points'])assign(prefix+'/'+k,null)
     if(f.path.endsWith('/substrate_code')){const raw={HC:'1','HC-a':'a','HC-b':'b','HC-c':'c',SC:'2',RKC:'3',NIA:'4',SP:'5',RC:'6',RB:'7',SD:'8',SI:'9',OT:'0','SI(HC)':'91','SI(SC)':'92','SI(RKC)':'93','SI(NIA)':'94','SI(SP)':'95','SI(RC)':'96','SI(RB)':'97','SI(SD)':'98','SI(HC-a)':'9a','SI(HC-b)':'9b','SI(HC-c)':'9c',NA:'NA'};assign(prefix+'/raw_input_code',raw[parsed])}
-    if(f.path.endsWith('/substrate_code')&&!['HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(HC-a)','SI(HC-b)','SI(HC-c)','SI(SC)'].includes(parsed)){assign(prefix+'/health_status',null);assign(prefix+'/is_bleached',null);assign(prefix+'/disease_status',null)}
+    if(f.path.endsWith('/substrate_code')&&!['HC','HC-a','HC-b','HC-c','SC','SI(HC)','SI(HC-a)','SI(HC-b)','SI(HC-c)','SI(SC)'].includes(parsed)){assign(prefix+'/health_status',null);assign(prefix+'/is_bleached',null);assign(prefix+'/disease_status',null);assign(prefix+'/health_reviewed',false)}
     if(f.path.endsWith('/coral_morphology'))assign(prefix+'/classify_hard_coral',parsed==='classified')
     if(f.path.endsWith('/fish_length_mode'))assign(prefix+'/fish_size_mode',parsed)
     if(f.path.endsWith('/fish_size_mode'))assign(prefix+'/fish_length_mode',parsed)
