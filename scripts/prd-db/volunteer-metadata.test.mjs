@@ -56,7 +56,18 @@ test('a complete browser entry handles validation, server and network failures d
   await f.run('initApp()')
   f.run(`state.methods=['fish'];state.fishLengthMode='combined';state.meta={...state.meta,site:'MeiRenDong',date:'2026-11-06',time:'09:30',depth:'5',endTime:'10:30',leader:'Lead',scientist:'Sci',weather:'Sunny',temperature:'27',majorStorms:'No',visibility:'8'};verifiedDraft=state.id;activityEvents=[];state.handboardPhotos=[{id:'00000000-0000-4000-8000-000000000001',site_id:1,date:state.meta.date,method:'belt_fish'}];state.recorders.fish='Fixture';rowsFor('fish').forEach(r=>starts.forEach((_,s)=>state.fish[r.id+':'+(s+1)]='0'));state.fish['0:1']='11';state.ack=true;step=3;render()`)
   assert.equal(f.run('issues().length'),0)
+  assert.equal(f.run("submissionPayload().belt_observations.length"),36)
   const originalFetch=f.w.fetch;let posts=0
+  f.w.fetch=async()=>{posts++;throw Error('submission should be blocked')}
+  f.run(`{
+    const previous=structuredClone(window.entryBoardFixture);
+    previous.taxa=previous.taxa.filter(r=>r.taxon_group!=='fish'||r.entry_row_id!=='15');
+    applyEntryBoard(previous);
+  }`)
+  await f.run('submitRecord()')
+  assert.equal(posts,0)
+  assert.match(f.w.document.body.textContent,/尚未開放不分體長/)
+  f.run('applyEntryBoard(window.entryBoardFixture);render()')
   f.w.fetch=async(p,o)=>{if(p==='/api/public/reef-check/surveys'){posts++;return {ok:false,status:400,json:async()=>({error:'魚類手板缺少「蝴蝶魚」：第 2 段'})}}return originalFetch(p,o)}
   await f.run('submitRecord()')
   assert.equal(posts,1);assert.equal(f.run('step'),3);assert.equal(f.run('state.ack'),false)

@@ -22,10 +22,11 @@ let timer, storageFailed = false, lastCell = null, saving = false;
 let currentUser = null, csrfToken = '', submitError = null;
 let submitFailureKind='',entryBoardStatus=DEBUG||window.location.protocol==='file:'?'local':'loading';
 function entryBoardIssue(){
-  // Only the retired local-only total row may differ from the published v5 catalog.
+  // Earlier v5 drafts have the same row IDs but no unclassified Parrotfish row.
   if(boardSignature && state.boardSignature && state.boardSignature!==boardSignature){
     const previous=JSON.parse(boardSignature);
-    previous.splice(previous.findIndex(r=>r[0]==='invert'),0,['fish',15,'Parrotfish','']);
+    const total=previous.findIndex(r=>r[0]==='fish'&&r[1]===15&&r[2]==='Parrotfish'&&!r[3]);
+    if(total!==-1)previous.splice(total,1);
     if(state.boardSignature===JSON.stringify(previous)&&state.boardVersion===boardVersion)
       return entryBoardStatus==='ready'?'':'請重新載入記錄板設定。';
   }
@@ -33,9 +34,20 @@ function entryBoardIssue(){
     return '草稿的記錄板版本與目前設定不符。請重新載入，若仍不符請保留備份並聯絡窗口。';
   return entryBoardStatus==='ready'||entryBoardStatus==='local'?'':entryBoardStatus==='loading'?'正在載入記錄板設定，請稍候再繼續。':'無法取得相符的記錄板設定，請重新載入；不要先補 0 或送出。';}
 function entryBoardNotice(){const issue=entryBoardIssue();return issue?`<aside id="entry-board-notice" class="callout warning" role="status"><div><b>${esc(issue)}</b>${entryBoardStatus!=='loading'?button('重新載入記錄板設定','refresh-entry-board','','small'):''}</div></aside>`:'';}
+let missingFishTotal=false;
+function fishModeIssue(){
+  return missingFishTotal && state.methods.includes('fish') && state.fishLengthMode==='combined'
+    ? '目前系統尚未開放不分體長的魚類記錄板提交。可先填寫並儲存草稿，請勿改填分級數量。' : '';
+}
 function applyEntryBoard(board){
   entryBoardStatus='error';
-  const {lists,version,signature}=boardRows(board,previewBoard);
+  // The previous v5 board lacks row 15. Validate every other ID before
+  // enabling draft-only entry; never submit a local row to that server.
+  const draftOnly=Array.isArray(board?.taxa)&&!board.taxa.some(r=>r.taxon_group==='fish'&&r.name_en==='Parrotfish'&&!r.size_class);
+  const expected=draftOnly?{...previewBoard,fish:previewBoard.fish.slice(0,15)}:previewBoard;
+  const {lists,version,signature}=boardRows(board,expected);
+  if(draftOnly)lists.fish.push([...previewBoard.fish[15],'15']);
+  missingFishTotal=draftOnly;
   Object.assign(C,lists);
   boardVersion=version;boardSignature=signature;
   entryBoardStatus='ready';
@@ -70,9 +82,6 @@ function migrateRecord(record){
   for(const k of ['line','down','fish','invert','rare','impact'])for(const [id,value] of Object.entries(record[k]||{})){
     if(typeof value==='number')record[k][id]=String(value);
   }
-  if(!record.boardVersion&&record.fishLengthMode==='combined'&&
-    starts.some((_,i)=>record.fish?.['6:'+(i+1)]!=null)&&!starts.some((_,i)=>record.fish?.['15:'+(i+1)]!=null))
-    record.legacyParrot=true;
   // Legacy null isn't proof of an explicit review. Keep it pending.
   for(const k of ['endTime','majorStorms','lastStorm'])record.meta[k]??='';
   // v4 used a synthetic key for the unclassified Grouper row.
@@ -335,7 +344,7 @@ async function verifyActivity(){
   }finally{activityBusy=false;}
   render();
 }
-function entrySettings(){return `${state.methods.includes('line')?`<fieldset class="entry-mode"><legend>是否紀錄硬珊瑚型態？ <span class="required">必選</span></legend>${[['general','否'],['classified','是（後續硬珊瑚請輸入：a,b,c）']].map(([v,label])=>`<label><input type="radio" name="coral-morphology" value="${v}" ${state.coralMorphology===v?'checked':''}>${label}</label>`).join('')}</fieldset>`:''}${state.methods.includes('fish')?`<fieldset class="entry-mode"><legend>石斑魚是否分體長紀錄？ <span class="required">必選</span></legend>${[['combined','否'],['split','是']].map(([v,label])=>`<label><input type="radio" name="fish-length-mode" value="${v}" ${state.fishLengthMode===v?'checked':''}>${label}</label>`).join('')}<p>鸚哥魚仍須分 ≥20 cm 和 &lt;20 cm 記錄。若只有總數，請先保留草稿並聯絡窗口，勿自行拆分。</p></fieldset>`:''}`;}
+function entrySettings(){return `${state.methods.includes('line')?`<fieldset class="entry-mode"><legend>是否紀錄硬珊瑚型態？ <span class="required">必選</span></legend>${[['general','否'],['classified','是（後續硬珊瑚請輸入：a,b,c）']].map(([v,label])=>`<label><input type="radio" name="coral-morphology" value="${v}" ${state.coralMorphology===v?'checked':''}>${label}</label>`).join('')}</fieldset>`:''}${state.methods.includes('fish')?`<fieldset class="entry-mode"><legend>魚類是否分體長紀錄？ <span class="required">必選</span></legend>${[['combined','否'],['split','是']].map(([v,label])=>`<label><input type="radio" name="fish-length-mode" value="${v}" ${state.fishLengthMode===v?'checked':''}>${label}</label>`).join('')}<p id="fish-mode-notice" role="status" ${fishModeIssue()?'':'hidden'}>${fishModeIssue()}</p></fieldset>`:''}`;}
 function field(label,key,type='text',required=false,hint='',attrs=''){
   return `<label class="field"><span class="field-label">${label}${required?' <span class="required">必填</span>':''}</span><input name="${key}" data-meta="${key}" type="${type}" value="${esc(state.meta[key])}" ${required?'required':''} ${attrs}>${hint?`<small>${hint}</small>`:''}</label>`;
 }
@@ -540,24 +549,33 @@ function validNumber(v,type='count'){const t=normalizeNumber(v);return t==='NA'|
 function rowsFor(k){const base=k==='fish'?fishRows():C[k].map((r,i)=>({id:String(r[k==='impact'?4:3]??i),name:r[0],zh:displayTaxon(r[1]),size:k==='impact'?'':r[2],type:k==='impact'?r[2]:'count',group:k==='impact'?r[3]:k}));return [...base,...(state.custom[k]||[]).map(r=>({...r,size:'',type:'count',group:k}))];}
 function fishRows(){
   const rows=C.fish.map((r,i)=>({id:String(r[3]??i),name:r[0],zh:displayTaxon(r[1]),size:r[2],type:'count',group:'fish'}));
-  return rows.filter(r=>r.name!=='Grouper' || Boolean(r.size)===(state.fishLengthMode==='split'));
+  const sized=new Set(rows.filter(r=>r.size).map(r=>r.name));
+  // A saved, pre-change combined board actually recorded two Parrotfish classes.
+  const oldReceipt=isReceipt(state.dbSave)&&state.fishLengthMode==='combined'&&
+    starts.every((_,s)=>beltCellIsBlank('fish','15:'+(s+1)))&&
+    starts.some((_,s)=>!beltCellIsBlank('fish','6:'+(s+1))||!beltCellIsBlank('fish','14:'+(s+1)));
+  return rows.filter(r=>!sized.has(r.name)||Boolean(r.size)===(state.fishLengthMode==='split'||(oldReceipt&&r.name==='Parrotfish')));
 }
 function rowCanBeExcluded(k){return k==='rare'||k==='impact';}
 function rowApplicable(k,id){return !rowCanBeExcluded(k)||!(state.notApplicable[k]||[]).includes(id);}
 function applicableRows(k){return rowsFor(k).filter(r=>rowApplicable(k,r.id));}
 function excludedRows(k){return rowsFor(k).filter(r=>!rowApplicable(k,r.id));}
-function needsParrotCheck(){
-  return starts.some((_,i)=>{
-    const n=i+1;
-    return (state.legacyParrot||!beltCellIsBlank('fish','15:'+n))&&
-      (beltCellIsBlank('fish','6:'+n)||beltCellIsBlank('fish','14:'+n));
+// Values recorded in the other mode must never turn into zeros in this one.
+function pendingFishChecks(){
+  const current=fishRows();
+  return C.fish.flatMap(([name,zh,size,id],i)=>{
+    id=String(id??i);
+    if(current.some(r=>r.id===id))return [];
+    const needsCheck=starts.some((_,s)=>!beltCellIsBlank('fish',id+':'+(s+1))&&
+      current.some(r=>r.name===name&&beltCellIsBlank('fish',r.id+':'+(s+1))));
+    if(!needsCheck)return [];
+    const values=starts.map((_,s)=>esc(state.fish[id+':'+(s+1)]??'—')).join('／');
+    return [esc(zh)+' '+esc(displaySize(size)||'總數')+'：'+values];
   });
 }
 function legacyFishNotice(){
-  const values=id=>starts.map((_,i)=>esc(state.fish[id+':'+(i+1)]??'—')).join('／');
-  const totals=starts.some((_,i)=>!beltCellIsBlank('fish','15:'+(i+1)));
-  if(!totals&&!needsParrotCheck())return '';
-  return `<p class="callout warning">原稿鸚哥魚 ${totals?'不分體長總數：'+values(15):'≥20 cm：'+values(6)}。請按原始記錄板核對兩個級距，不會將總數拆分或送出。</p>`;
+  const pending=pendingFishChecks();
+  return pending.length?`<p class="callout warning">草稿另一種體長模式已填：${pending.join('；')}。請按原始記錄板核對並填寫目前模式，不會自動拆分、加總或補零。</p>`:'';
 }
 function zeroFillSheets(k){return sheetList().filter(s=>['fish','invert','rare'].includes(s)&&(!k||s===k));}
 function beltCellIsBlank(k,key){return state[k][key]==null||String(state[k][key]).trim()==='';}
@@ -712,6 +730,7 @@ function issues(){const result=metaErrors().map(text=>({text,step:1}));for(const
   }
   result.push(...extraEntryIssues());
   if(!DEBUG){
+    if(fishModeIssue())result.push({text:fishModeIssue(),step:1});
     if(entryBoardStatus!=='ready'&&!entryBoardIssue())result.push({text:'正式提交需要線上記錄板設定。',step:0});
     if(!activityVerified())result.push({text:'請回第一步重新確認活動代碼與氣瓶狀態。',step:0});
     if(!methodList().length)result.push({text:'尚未選擇調查項目。',step:0});
@@ -1099,7 +1118,12 @@ document.addEventListener('change',e=>{
     $(el.value==='other'?'[data-meta="depth"]':`[name="depth-choice"][value="${el.value}"]`).focus();
   }
   if(el.name==='method'){state.methods=[...document.querySelectorAll('[name="method"]:checked')].map(x=>x.value);initializeScientificObservations();persist();$('#selection-count').textContent=`已選擇 ${state.methods.length} 種調查`;}
-  if(el.name==='fish-length-mode'){state.fishLengthMode=el.value;persist();toast('已切換體長模式；各模式原有數值仍保留於草稿。');}
+  if(el.name==='fish-length-mode'){
+    state.fishLengthMode=el.value;persist();
+    const notice=$('#fish-mode-notice');
+    if(notice){notice.textContent=fishModeIssue();notice.hidden=!notice.textContent;}
+    toast('已切換整張魚類記錄板；其他模式的數值仍保留於草稿。');
+  }
   if(el.name==='coral-morphology'){state.coralMorphology=el.value;persist();}
   if(el.hasAttribute('data-row-applicability')){const k=el.dataset.sheet,id=el.dataset.rowId;if(!rowCanBeExcluded(k))return;const list=new Set(state.notApplicable[k]||[]);if(el.checked)list.add(id);else list.delete(id);state.notApplicable[k]=[...list];persist();render();toast(el.checked?'已標記為本記錄板未列，不會產生觀測值。':'已恢復這一列，請填寫四個子樣區數值。');}
   if(el.dataset.cell)handleCell(el);
@@ -1202,8 +1226,8 @@ document.addEventListener('click',e=>{
   else if(a==='complete'){void submitRecord();}
   else if(a==='view-saved'){modal('已儲存的紀錄（資料庫／本機）',`<p>${esc(siteName())} · ${esc(displayDate(state.meta.date))} · ${esc(state.meta.time)} · ${esc(state.meta.depth)} m</p>${reviewTables()}<div class="actions">${button('關閉','close')}${button('修改這份紀錄','edit-saved','','primary')}</div>`);}
   else if(a==='edit-saved'){$('#modal').close();$('#modal-content').innerHTML='';go(3);}
-  else if(a==='zero'){if(el.dataset.sheet==='fish'&&needsParrotCheck()){toast('請先核對舊稿鸚哥魚的體長範圍並分別填妥兩個級距。');return;}const sheets=zeroFillSheets(el.dataset.sheet),n=sheets.reduce((sum,k)=>sum+zeroFillCount(k),0);if(!n){toast('沒有可補零的空白格；已填入代號及 NA 都保持不變。');return;}modal(`是否將 ${sheets.map(sheetName).join('、')} 空格都填入零？`,`<p>將以下記錄板中適用項目的 <b>${n} 個空白格</b>填成 0：</p><ul>${sheets.filter(k=>zeroFillCount(k)).map(k=>`<li>${sheetName(k)}：${zeroFillCount(k)} 格</li>`).join('')}</ul><p>請確認所有目擊數量皆已填入對應的調查項目，且剩餘空格皆為已完成調查但未目擊的項目，方可填入 0。</p><div class="actions">${button('返回核對','close')}${button('確認填 0','confirm-zero',el.dataset.sheet?`data-sheet="${el.dataset.sheet}"`:'','primary')}</div>`);}
-  else if(a==='confirm-zero'){if(el.dataset.sheet==='fish'&&needsParrotCheck())return;const sheets=zeroFillSheets(el.dataset.sheet),n=sheets.reduce((sum,k)=>sum+zeroFillCount(k),0);if(!n)return;sheets.forEach(k=>applicableRows(k).forEach(r=>starts.forEach((_,s)=>{const key=`${r.id}:${s+1}`;if(beltCellIsBlank(k,key))state[k][key]='0';})));persist();$('#modal').close();render();toast(`已將 ${n} 個空白格補成 0，請重新核對並勾選確認後送出。`);}
+  else if(a==='zero'){if(el.dataset.sheet==='fish'&&pendingFishChecks().length){toast('另一種體長模式已有數值，請先按原始記錄板核對並填寫對應格。');return;}const sheets=zeroFillSheets(el.dataset.sheet),n=sheets.reduce((sum,k)=>sum+zeroFillCount(k),0);if(!n){toast('沒有可補零的空白格；已填入代號及 NA 都保持不變。');return;}modal(`是否將 ${sheets.map(sheetName).join('、')} 空格都填入零？`,`<p>將以下記錄板中適用項目的 <b>${n} 個空白格</b>填成 0：</p><ul>${sheets.filter(k=>zeroFillCount(k)).map(k=>`<li>${sheetName(k)}：${zeroFillCount(k)} 格</li>`).join('')}</ul><p>請確認所有目擊數量皆已填入對應的調查項目，且剩餘空格皆為已完成調查但未目擊的項目，方可填入 0。</p><div class="actions">${button('返回核對','close')}${button('確認填 0','confirm-zero',el.dataset.sheet?`data-sheet="${el.dataset.sheet}"`:'','primary')}</div>`);}
+  else if(a==='confirm-zero'){if(el.dataset.sheet==='fish'&&pendingFishChecks().length)return;const sheets=zeroFillSheets(el.dataset.sheet),n=sheets.reduce((sum,k)=>sum+zeroFillCount(k),0);if(!n)return;sheets.forEach(k=>applicableRows(k).forEach(r=>starts.forEach((_,s)=>{const key=`${r.id}:${s+1}`;if(beltCellIsBlank(k,key))state[k][key]='0';})));persist();$('#modal').close();render();toast(`已將 ${n} 個空白格補成 0，請重新核對並勾選確認後送出。`);}
   else if(a==='add-custom'){const name=$('#custom-name').value.trim(),k=el.dataset.sheet;if(!name){toast('先填其他生物的實際名稱。');$('#custom-name').focus();return;}if(rowsFor(k).some(r=>r.zh.toLowerCase()===name.toLowerCase())){toast('這個類群已在表格內，請直接填寫原列。');return;}state.custom[k].push({id:'custom-'+Date.now().toString(36),name:`Other: ${name}`,zh:name});persist();render();toast('已新增一列，請填入四個子樣區數量。');}
   else if(a==='add-unspecified-other'){const k=el.dataset.sheet;if(rowsFor(k).some(r=>r.name==='Other')){toast('這張記錄板已有未註明的 Other 列。');return;}state.custom[k].push({id:`legacy-other-${k}`,name:'Other',zh:'其他（原表未註明）',legacy:true});persist();render();toast('已新增歷史 Other 列；請填四個子樣區數量。');}
   else if(a==='edit-custom'){const r=state.custom[el.dataset.sheet].find(r=>r.id===el.dataset.id);modal('修改其他類群',`<label class="field">生物名稱<input id="rename-custom" value="${esc(r.zh)}" maxlength="80"></label><p>修改名稱會保留已填數值；移除會一併刪除這一列的四個子樣區數值。</p><div class="actions">${button('移除此列','remove-custom',`data-sheet="${el.dataset.sheet}" data-id="${r.id}"`,'danger')}${button('儲存名稱','rename-custom',`data-sheet="${el.dataset.sheet}" data-id="${r.id}"`,'primary')}</div><p id="rename-error" class="form-error" role="alert"></p>`);}

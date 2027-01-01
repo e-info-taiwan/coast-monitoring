@@ -76,6 +76,7 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	expectDraftOnly := false
 	export := func(clock, only string, resume int) service.ReefCheckSurveySubmission {
 		t.Helper()
 		entry, err := repo.VerifyActivityEntry(ctx, code)
@@ -120,7 +121,11 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 		if err = json.Unmarshal(out, &result); err != nil {
 			t.Fatal(err)
 		}
-		if len(result.Issues) > 0 {
+		if expectDraftOnly {
+			if len(result.Issues) != 1 || !strings.Contains(result.Issues[0], "尚未開放不分體長") {
+				t.Fatalf("expected only the unsupported combined board warning, got %v", result.Issues)
+			}
+		} else if len(result.Issues) > 0 {
 			t.Fatalf("browser validation: %v", result.Issues)
 		}
 		return result.Payload
@@ -269,14 +274,27 @@ func TestWebBoardPayloadCanSubmitAndPublish(t *testing.T) {
 	for _, key := range []string{"grouper-combined:1", "grouper-combined:2", "grouper-combined:3", "grouper-combined:4"} {
 		fish[key] = "0"
 	}
+	// Independent total observations, not sums of the split fixture.
+	for _, key := range []string{"15:1", "15:2", "15:3", "15:4"} {
+		fish[key] = "7"
+	}
 	draft["fish"], _ = json.Marshal(fish)
+	expectDraftOnly = true // current server config has no unclassified Parrotfish
 	combined := export("12:30", "", 0)
-	if len(combined.BeltObservations) != 112 {
+	expectDraftOnly = false
+	if len(combined.BeltObservations) != 108 {
 		t.Fatalf("combined board has %d observations", len(combined.BeltObservations))
 	}
-	if _, err = repo.SubmitSurvey(ctx, combined, nil); err != nil {
-		t.Fatalf("combined web board rejected: %v", err)
+	for _, row := range combined.BeltObservations {
+		if row.TaxonGroup == "fish" && row.TaxonSizeClassLookup != "" {
+			t.Fatalf("combined board leaked a size class: %+v", row)
+		}
 	}
+	// Submission receipts acknowledge staging, not materialization into taxon rows.
+	if _, err = repo.materializeSurvey(ctx, combined, nil, 0); !errors.Is(err, service.ErrValidation) || !(strings.Contains(err.Error(), "Parrotfish") || strings.Contains(err.Error(), "鸚哥魚")) {
+		t.Fatalf("expected unclassified Parrotfish to be missing from the previous board: %v", err)
+	}
+	draft["fishLengthMode"] = json.RawMessage(`"split"`)
 	// Only unassessed scientific percentages may be NA in a new v5 entry.
 	var impactsByCell map[string]string
 	if err = json.Unmarshal(draft["impact"], &impactsByCell); err != nil {

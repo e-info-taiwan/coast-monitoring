@@ -176,7 +176,12 @@ async function run(){
   await b.fill('[name="start-minute"]','45');await b.fill('[name="recorder-fish"]','丁');
   await b.getByText(/潛在衝突/).waitFor();
   await b.fill('[name="start-minute"]','30');
+  await b.getByText(/魚類是否分體長紀錄/).waitFor();
+  assert.equal(await b.isChecked('[name="fish-length-mode"][value="combined"]'),true);
+  const hasTotal=entry_board.taxa.some(r=>r.name_en==='Parrotfish'&&!r.size_class);
+  assert.equal(await b.isVisible('#fish-mode-notice'),!hasTotal);
   await b.check('[name="fish-length-mode"][value="split"]');
+  assert.equal(await b.isVisible('#fish-mode-notice'),false);
   await upload(b,'belt_fish');
   await b.click('button[type="submit"]');
   await b.fill('[data-key="14:1"]','4');

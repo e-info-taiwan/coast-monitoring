@@ -73,8 +73,11 @@ assert.equal(wording.run('payload(true).event.survey_date'),'2027-01-02');
 assert.equal(wording.run('parrot.size'),'>20cm');
 assert.equal(wording.run('JSON.stringify(state)'),wording.run('beforeWording'));
 wording.run("state.fishLengthMode='combined'");
-assert.equal(wording.run("fishRows().find(r=>r.name==='Parrotfish').size"),'>20cm');
+assert.equal(wording.run("fishRows().find(r=>r.name==='Parrotfish').size"),'>20cm'); // saved pre-change receipt
 assert.equal(wording.run("payload().belt_observations.find(r=>r.taxon_name_en__lookup==='Parrotfish').count"),3);
+wording.run("delete state.dbSave");
+assert.equal(wording.run("fishRows().find(r=>r.name==='Parrotfish').size"),'');
+assert.equal(wording.run("payload().belt_observations.find(r=>r.taxon_name_en__lookup==='Parrotfish').count"),null);
 assert.equal(wording.run("state.fish[parrot.id+':1']"),'3');
 console.log('PASS: wording presentation preserves source dates, taxonomy classes and stored values; receipt uses actual survey year.');
 
