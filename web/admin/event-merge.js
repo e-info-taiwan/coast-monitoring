@@ -1,3 +1,5 @@
+import { mountHandboardPhotos } from "./handboard-photos.js"
+let disposePhotos = () => {}
 import { renderSubmissionEditor } from "./submission-editor.js"
 import {airSourceText} from "../public/reef-check/air-temperature.mjs"
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
@@ -27,6 +29,7 @@ function manualValue(field,text) {
 const valueLabel = v => v && typeof v === "object" && v.station_id && v.observed_at ? airSourceText({air_temperature_c:v.air_temperature_c,air_temperature_source:"cwa_codis",air_temperature_reference:v}) : v === null ? "未記錄" : typeof v === "string" ? (v || "空白") : JSON.stringify(v)
 
 export async function mountEventMerge(root, eventID, apiFetch, onChanged, options = {}) {
+ disposePhotos()
  root.innerHTML = '<p role="status">正在載入多人紀錄…</p>'
  try {
   const review = await apiFetch(`/admin/reef-check-data/events/${eventID}/merge`)
@@ -40,7 +43,7 @@ export async function mountEventMerge(root, eventID, apiFetch, onChanged, option
    ${e.publication_status==="published"?'<p class="pc-public-version-notice">公開網站持續顯示原已發布版本；下方草稿與合併結果尚未公開。</p>':""}
    ${(review.identity_candidates||[]).length?`<section class="pc-form-section" data-identity><h3>氣瓶歸屬待確認</h3><p>同日、同站、同深度另有不同時間投稿。請先核對是同一支或不同氣瓶。</p><select data-identity-target><option value="0">確認為不同氣瓶，保留分開</option>${review.identity_candidates.map(c=>`<option value="${c.id}">將本次投稿合併至 ${escape(c.event_id)}（${escape(c.event_time)}）</option>`).join('')}</select><button type="button" data-save-identity>確認氣瓶歸屬</button><p role="status"></p></section>`:''}
    <button type="button" class="primary-button" data-start-edit>${review.submissions.length?"修改草稿":"修改"}</button>
-   ${photos.size?`<section><h3>手板照片</h3><div class="handboard-photos">${[...photos.values()].map(p=>`<figure><a href="/api/admin/reef-check-data/handboard-photos/${encodeURIComponent(p.id)}" target="_blank" rel="noopener"><img src="/api/admin/reef-check-data/handboard-photos/${encodeURIComponent(p.id)}" alt="${escape(({line:'底質',belt_fish:'魚類',belt_invert:'無脊椎'})[p.method]||'手板')}照片" loading="lazy"></a><figcaption>${escape(({line:'底質',belt_fish:'魚類',belt_invert:'無脊椎'})[p.method]||p.method)}</figcaption></figure>`).join('')}</div></section>`:''}
+   ${photos.size?`<section><h3>手板照片</h3><div class="handboard-photos">${[...photos.values()].map(p=>`<figure data-handboard-photo="${escape(p.id)}"><a target="_blank" rel="noopener"><img hidden alt="${escape(({line:'底質',belt_fish:'魚類',belt_invert:'無脊椎'})[p.method]||'手板')}照片" loading="lazy"></a><figcaption>${escape(({line:'底質',belt_fish:'魚類',belt_invert:'無脊椎'})[p.method]||p.method)}</figcaption><p data-photo-status role="status">照片載入中…</p></figure>`).join('')}</div></section>`:''}
    <div data-submission-editor-host></div><p>需補登觀測項目時，可在<a href="/public/reef-check/" target="_blank" rel="noopener">志工填報頁</a>以同一場次編號提交，再回此處合併。</p>
    <dl><dt>場次 #${escape(e.id)}</dt><dd>${escape(e.site_name)} · ${escape(e.survey_date)} ${escape(e.event_time)} · ${escape(e.depth_m)} m</dd><dt>第一位核對／時間</dt><dd>${escape(review.merger_name||e.merged_by||"尚未核對")} ${escape(e.merged_at||"")}</dd><dt>第二位核對／時間</dt><dd>${escape(review.confirmer_name||e.confirmed_by||"尚未核對")} ${escape(e.confirmed_at||"")}</dd></dl>
    <details><summary>查看 ${review.submissions.length} 份原始紀錄</summary>${review.submissions.map(s=>`<details><summary>${escape(contributors.get(s.id))} · ${escape(({migrated_draft:"既有草稿遷移",published_edit:"已發布版本的修改",published_base:"原已發布版本",admin_edit:"管理員修改",diver:"潛水員提交"})[s.source_kind]||s.source_kind||"")} · ${escape(s.created_at)}</summary><button type="button" class="tiny-button" data-edit-source="${s.id}">修改這份草稿</button><pre style="white-space:pre-wrap;max-height:24rem;overflow:auto">${review.fields.flatMap(f=>f.choices.filter(c=>c.submission_id===s.id).map(c=>`${escape(pathLabel(f.path))}：${escape(valueLabel(c.value))}`)).join("<br>")}</pre></details>`).join("")}</details>
@@ -68,6 +71,7 @@ export async function mountEventMerge(root, eventID, apiFetch, onChanged, option
     ${e.review_status==="merged"?'<button type="button" class="primary-button" data-confirm-merge>完成第二位核對</button><p>須由另一位管理員確認；合併者無法自行確認。請核對下方待發布合併結果，確認後仍須發布才會更新公開版本。</p>':""}
    </form>
    ${review.candidate_fields?.length?`<section><h3>待發布合併結果</h3><p>這是本次合併後的內容，尚未替換公開資料。</p><div class="submission-candidate-table"><table class="data-table"><tbody>${review.candidate_fields.map(f=>`<tr><th>${escape(pathLabel(f.path))}</th><td>${escape(valueLabel(f.choices[0].value))}</td></tr>`).join("")}</tbody></table></div></section>`:""}`
+  disposePhotos = mountHandboardPhotos(root, apiFetch)
   const host=root.querySelector('[data-submission-editor-host]')
   const editSource=id=>{const source=review.submissions.find(s=>String(s.id)===String(id));if(source)renderSubmissionEditor(host,review,source,pathLabel,apiFetch,async()=>{await onChanged()})}
   const identityButton=root.querySelector('[data-save-identity]')

@@ -21,7 +21,7 @@ try{
   state.activityCode=fixture.code;
   state.activity=fixture.activity;
   verifiedDraft=state.id;activityEvents=verifiedEvents(fixture.activity);
-  state.meta={...fresh().meta,site:fixture.site.name_en,date:fixture.survey_date||'2026-11-02',time:fixture.event_time||'09:30',depth:'5',endTime:'14:30',majorStorms:'No',weather:'Sunny',leader:'Fixture leader',scientist:'Fixture scientist',temperature:'26',visibility:'10'};
+  state.meta={...fresh().meta,site:fixture.site.name_en,date:fixture.survey_date||'2026-11-02',time:fixture.event_time||'09:30',depth:String(fixture.depth_m??5),endTime:'14:30',majorStorms:'No',weather:'Sunny',leader:'Fixture leader',scientist:'Fixture scientist',temperature:'26',visibility:'10'};
   if(fixture.resume){
     const board=state;
     state=fresh();

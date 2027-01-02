@@ -41,6 +41,6 @@ test('reviewed corrections retain review wording and source images and change hi
  const f=await setup(r);try{
   assert.match(f.root.textContent,/兩位核對完成/);assert.match(f.root.textContent,/儲存修改（保留核對紀錄）/)
   assert.equal(f.root.querySelector('[data-confirm-merge]'),null);assert.match(f.root.textContent,/修改草稿 · 編輯者/)
-  assert.equal(f.root.querySelector('.handboard-photos img').getAttribute('src'),'/api/admin/reef-check-data/handboard-photos/00000000-0000-4000-8000-000000000001')
+  assert.equal(f.root.querySelector('.handboard-photos figure').dataset.handboardPhoto,'00000000-0000-4000-8000-000000000001');assert.equal(f.root.querySelector('.handboard-photos img').getAttribute('src'),null)
  }finally{f.dom.window.close()}
 })
