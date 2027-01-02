@@ -272,3 +272,34 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .slate input,.line-table.single input{min-height:48px;font-size:16px}
   .field input,.field select,.field textarea{font-size:16px}
 }
+
+/* Client wording review 2026-12-21: keep revised labels readable. */
+.belt-table .row-label,.belt-table thead th{text-align:center}
+.raw-review-board .raw-position{text-align:left}
+.entry-mode{min-width:0}.entry-mode label{overflow-wrap:anywhere}
+
+/* Tablet entry: labels, measurements and the original board stay aligned. */
+#metadata-form .field-label,#metadata-form legend,#handboard-photo-panel h2{color:#222;font-weight:700}
+#main .required{color:inherit;font:inherit;display:inline;margin-inline-start:.35em}
+.time-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.time-pair .time-parts{max-width:320px}
+#metadata-form .wide{grid-column:1/-1;min-width:0}
+#metadata-form .wide:empty{display:none}
+#site-description details{border-top:1px solid #bdd3d0;margin-top:12px}
+#site-description summary{cursor:pointer;padding:14px 0;font-size:18px;font-weight:600;color:#185951}
+#site-description select{max-width:100%;text-overflow:ellipsis}
+.preset-multi{border:none;margin:0;padding:0}
+.preset-multi label{display:inline-flex;align-items:center;min-height:46px;gap:8px;margin-right:20px}
+.preset-multi input{width:22px;height:22px;accent-color:#006f69}
+.event-option{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-block:16px;border-top:1px solid #bdd3d0}
+.method-card:has(input:disabled){opacity:.65;cursor:default}
+.raw-review-board:has(.health-controls){min-width:1344px}
+.raw-review-board:has(.health-controls) thead tr:last-child th:nth-child(odd){width:48px}
+.health-controls{width:100%;display:grid;justify-items:stretch;gap:4px}
+.health-controls strong{font-size:14px;color:#185951}
+.raw-review-board .health-controls .bleach-marker{width:100%;min-width:0;min-height:44px}
+.raw-review-board .health-controls .bleach-marker small{max-width:none;font-size:14px}
+.raw-review-board .health-controls .active{color:white;background:#a64028;border-color:#a64028}
+.raw-review-board .health-controls [data-action="toggle-unknown"].active{background:#455a67;border-color:#455a67}
+.raw-review-board .health-controls [data-action="toggle-disease"].active{background:#70467d;border-color:#70467d}
+@media(max-width:650px){.time-pair{grid-template-columns:1fr}}

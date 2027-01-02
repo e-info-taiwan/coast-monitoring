@@ -23,9 +23,9 @@ function form(debug) {
     document: {querySelector: node, querySelectorAll: () => [],
       addEventListener: (name, fn) => { handlers[name] = fn; }}
   });
-  for (const file of ['air-temperature.mjs', 'catalog.js', 'app.js']) {
+  for (const file of ['air-temperature.mjs', 'entry-contract.mjs', 'catalog.js', 'app.js']) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-    vm.runInContext(source.replace(/^export /gm,'').replace(/^import .*air-temperature.mjs.*\n/m,'').replace(/\nrender\(\);\ninitApp\(\);/, '\n'), context);
+    vm.runInContext(source.replace(/^export /gm,'').replace(/^import .*.mjs.*\n/gm,'').replace(/\nrender\(\);\ninitApp\(\);/, '\n'), context);
   }
   const run = source => vm.runInContext(source, context);
   run('render=()=>{};state.methods=["line"];step=2;');
@@ -71,7 +71,7 @@ assert.equal(new Set([...map.matchAll(/data-map-key="([^"]+)"/g)].map(m=>m[1])).
 assert.equal((map.match(/aria-current="location"/g) || []).length, 1);
 assert.ok(map.includes('子樣區 4'));
 assert.ok(map.includes('85–94.5 m'));
-assert.ok(map.includes('<div class="locator-column-head"><span>m</span><span>數字</span></div>'));
+assert.ok(map.includes('<div class="locator-column-head"><span>m</span><span>代號</span></div>'));
 assert.ok(map.includes('data-map-key="94.5">98</i>'));
 normal.run('layer="down";state.down["94.5"]="6";');
 assert.ok(normal.run('lineLocator()').includes('data-map-key="94.5">6</i>'));

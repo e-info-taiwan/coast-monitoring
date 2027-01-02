@@ -346,7 +346,7 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 		}
 
 		if method == "belt_fish" {
-			if _, err = r.db.Exec(ctx, `UPDATE transect SET fish_size_mode=$2 WHERE id=$1`, transectID, input.FishSizeMode); err != nil {
+			if _, err = r.db.Exec(ctx, `UPDATE transect SET fish_size_mode=$2,entry_format='reefcheck-web-v5' WHERE id=$1`, transectID, input.FishSizeMode); err != nil {
 				return service.ReefDataDetail{}, err
 			}
 		}
@@ -372,7 +372,7 @@ func (r ReefDataRepository) CreateEvent(ctx context.Context, input service.ReefD
 				}
 			}
 		} else if method == "belt_fish" {
-			taxaRows, err := r.db.Query(ctx, `SELECT id FROM taxon WHERE taxon_group='fish' AND is_active AND NOT is_aggregate AND (name_en<>'Grouper' OR CASE WHEN $1='combined' THEN size_class IS NULL ELSE size_class IS NOT NULL END) ORDER BY sort_order, id`, input.FishSizeMode)
+			taxaRows, err := r.db.Query(ctx, `SELECT x.id FROM taxon x JOIN reef_entry_required_taxon r ON r.taxon_id=x.id AND r.template_format='reefcheck-web-v5' WHERE x.taxon_group='fish' AND x.is_active AND NOT x.is_aggregate AND reef_fish_taxon_matches_mode(x.id,$1,'reefcheck-web-v5') ORDER BY x.sort_order,x.id`, input.FishSizeMode)
 			if err != nil {
 				return service.ReefDataDetail{}, translateError(err)
 			}
@@ -1763,9 +1763,13 @@ func (r ReefDataRepository) materializeSurvey(ctx context.Context, sub service.R
 		if taxonID == 0 {
 			return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 未知物种或體長級距 %s (%s)", service.ErrValidation, obs.TaxonNameENLookup, obs.TaxonSizeClassLookup)
 		}
-		for _, t := range sub.Transects {
-			if t.TransectKey == obs.TransectKey && t.Method == "belt_fish" && strings.EqualFold(obs.TaxonNameENLookup, "Grouper") && ((t.FishSizeMode == "combined" && obs.TaxonSizeClassLookup != "") || (t.FishSizeMode == "split" && obs.TaxonSizeClassLookup == "")) {
-				return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 魚類體長模式與觀測列不符", service.ErrValidation)
+		if obs.TaxonGroup == "fish" {
+			var matches bool
+			if err = exec.QueryRow(ctx, `SELECT reef_fish_taxon_matches_mode($1,t.fish_size_mode,COALESCE(t.entry_format,$3)) FROM transect t WHERE t.id=$2`, taxonID, tID, sub.Format).Scan(&matches); err != nil {
+				return service.ReefCheckSubmissionResult{}, err
+			}
+			if !matches {
+				return service.ReefCheckSubmissionResult{}, fmt.Errorf("%w: 魚類體長模式與觀測列不符：%s (%s)", service.ErrValidation, obs.TaxonNameENLookup, obs.TaxonSizeClassLookup)
 			}
 		}
 		_, err = exec.Exec(ctx, `INSERT INTO belt_observation(transect_id,taxon_id,segment,count,record_status,observed_size,notes) VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,'')) ON CONFLICT(transect_id,taxon_id,segment) DO UPDATE SET count=EXCLUDED.count,record_status=EXCLUDED.record_status,observed_size=EXCLUDED.observed_size,notes=EXCLUDED.notes`, tID, taxonID, obs.Segment, count, status, obs.ObservedSize, obs.Notes)

@@ -33,6 +33,12 @@
   <script type="module">
     // Share the admin device policy; blocked phones must not start the form,
     // access local drafts, register input handlers or send API requests.
+    if (window.adminDeviceBlocked) {
+      window.document?.addEventListener("DOMContentLoaded", () => {
+        document.title = "請使用電腦／平板開啟";
+        document.querySelector("#admin-device-notice h1").textContent = document.title;
+      }, {once:true});
+    }
     if (!window.adminDeviceBlocked) {
       await import("/public/reef-check/catalog.js");
       await import("/public/reef-check/app.js");

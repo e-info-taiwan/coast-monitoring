@@ -62,7 +62,7 @@ deletedDraftCanBeRestoredAndSaved().catch(error=>{console.error(error);process.e
 
 // Presentation changes must never rewrite dates, taxonomy keys or draft values.
 const wording=form(false);
-wording.run(`state=fresh();state.methods=['fish','invert'];state.meta.site=C.sites[0][2];state.meta.date='2027-01-02';state.fishLengthMode='combined';state.dbSave={saved_at:'2027-01-02T01:00:00Z',receipt_id:'WORDING'};var parrot=fishRows().find(r=>r.name==='Parrotfish');state.fish[parrot.id+':1']='3';var beforeWording=JSON.stringify(state);`);
+wording.run(`state=fresh();state.methods=['fish','invert'];state.meta.site=C.sites[0][2];state.meta.date='2027-01-02';state.fishLengthMode='split';state.dbSave={status:'saved',saved_at:'2027-01-02T01:00:00Z',receipt_id:'WORDING'};var parrot=fishRows().find(r=>r.name==='Parrotfish');state.fish[parrot.id+':1']='3';var beforeWording=JSON.stringify(state);`);
 assert.equal(wording.run("displayDate('2027/1/2 09:00')"),'2027.01.02 09:00');
 assert.equal(wording.run("displaySize('>20cm')"),'≥20cm');
 assert.ok(wording.run('beltBoard("fish")').includes('≥20cm'));
@@ -72,4 +72,33 @@ assert.ok(wording.run('completeView()').includes('<br>恭喜完成'));
 assert.equal(wording.run('payload(true).event.survey_date'),'2027-01-02');
 assert.equal(wording.run('parrot.size'),'>20cm');
 assert.equal(wording.run('JSON.stringify(state)'),wording.run('beforeWording'));
+wording.run("state.fishLengthMode='combined'");
+assert.equal(wording.run("fishRows().find(r=>r.name==='Parrotfish').size"),'>20cm'); // saved pre-change receipt
+assert.equal(wording.run("payload().belt_observations.find(r=>r.taxon_name_en__lookup==='Parrotfish').count"),3);
+wording.run("delete state.dbSave");
+assert.equal(wording.run("fishRows().find(r=>r.name==='Parrotfish').size"),'');
+assert.equal(wording.run("payload().belt_observations.find(r=>r.taxon_name_en__lookup==='Parrotfish').count"),null);
+assert.equal(wording.run("state.fish[parrot.id+':1']"),'3');
 console.log('PASS: wording presentation preserves source dates, taxonomy classes and stored values; receipt uses actual survey year.');
+
+const latest=form(false);
+latest.run("state=fresh();state.methods=['line','fish','invert'];initializeScientificObservations();");
+assert.equal(latest.run('state.coralMorphology'),'general');
+assert.equal(latest.run('state.fishLengthMode'),'combined');
+assert.equal(latest.run('validCode("NA")'),false);
+assert.equal(latest.run('entryNumberValid("fish",rowsFor("fish")[0],"NA")'),false);
+assert.equal(latest.run('entryNumberValid("impact",rowsFor("impact").find(r=>r.type==="percent"),"NA")'),true);
+assert.equal(latest.run('entryNumberValid("impact",rowsFor("impact").find(r=>r.type==="count"),"NA")'),false);
+assert.equal(latest.run('payload(true).missing_reason'),'科導未評估');
+assert.ok(latest.run('payload(true).impact_observations.filter(r=>r.impact_value_type==="percent").every(r=>r.raw_value===null&&r.record_status==="not_recorded")'));
+latest.run("state.meta.visibility='8.5';");
+assert.equal(latest.run('payload(true).transects[0].visibility_min_m'),8.5);
+assert.equal(latest.run('payload(true).transects[0].visibility_max_m'),8.5);
+latest.run("state.meta.visibility='';state.meta.visibilityMin='8';state.meta.visibilityMax='12';");
+assert.equal(latest.run('payload(true).transects[0].visibility_min_m'),8);
+assert.equal(latest.run('payload(true).transects[0].visibility_max_m'),12);
+assert.ok(latest.run('visibilityControl()').includes('保留原範圍'));
+assert.ok(!latest.run('metaView()').includes('event-preview'));
+assert.ok(!latest.run('finalReviewTables()').includes('<details'));
+assert.ok(!latest.run('beltBoard("invert")').includes('data-action="add-custom"'));
+console.log('PASS: required NA rejected, scientific NA status retained, single visibility and legacy ranges preserved, review expanded.');

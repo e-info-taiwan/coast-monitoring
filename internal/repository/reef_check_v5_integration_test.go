@@ -108,7 +108,7 @@ func TestV5SubmissionScopeContinuationAndRoundTrip(t *testing.T) {
 				sub.OtherDamageNote = "Observed other damage"
 			}
 			for _, x := range board.Taxa {
-				if (x.TaxonGroup == "fish") != (method == "belt_fish") || x.IsAggregate || (x.NameEN == "Grouper" && x.SizeClass == "") {
+				if (x.TaxonGroup == "fish") != (method == "belt_fish") || x.IsAggregate || ((x.NameEN == "Grouper" || x.NameEN == "Parrotfish") && x.SizeClass == "") {
 					continue
 				}
 				for seg := 1; seg <= 4; seg++ {

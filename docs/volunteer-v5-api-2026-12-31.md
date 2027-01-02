@@ -112,11 +112,40 @@ migration `000042_point_health_review.sql` 新增核對欄位，僅將既有明�
 
 公開 `/api/public/reef-check/sites` 與 locations 的 display／series 巢狀 sites 不再回傳 site_defaults。公開 sites/{id}/series 不再回傳 observations 區塊。圖表 series、event_id、日期、時間、深度、篩選、分頁及 CSV 保留。entry-sites、管理端、歷史快照及三種指定匯出維持原資料，不刪除資料庫欄位。
 
-## 6. 驗收範圍與待提供資料
+## 6. 2027-01-02：整張魚類記錄板的體長模式
 
-後端隔離整合測試使用程式產生的 v5 fixture，涵蓋上傳、活動驗證、分次投稿、回執、管理端讀回、泥下型態與已核對未知。這不等同於新版前端實際產生 payload 的整合驗收。
+已取得並整合 `feat/volunteer-v5-integration` 的 `ed92908`（包含 `f3797bc`），以 `web/public/reef-check/` 實際 `submissionPayload()` 產生驗收請求。原先待提供前端／正式魚類列清單的項目已解除。
 
-提供的 `/Users/hcchien/e-info/coast-monitoring-website` 目前 main 為 1139ca6，未找到 v5 填報程式。需要新版填報檔名／分支，以及分體長、不分體長兩種正式記錄板完整列清單，才能對齊固定 entry_row_id、config、投稿驗證與資料庫完整性檢查。不以圖表物種清單推定正式輸入列，不替總數拆級距或補零。本次未宣稱兩種新版魚類記錄板已完成。
+新增 migration `000043_fish_board_modes.sql`，保留所有原有列 ID；新增獨立的 Parrotfish 總數 taxon，`size_class` 空值、`entry_row_id="15"`。config 的 `entry_boards["reefcheck-web-v5"]` 回傳 34 個 taxa（魚類 16 個候選列），由模式選取正式列。
+
+| entry_row_id | name_en | size_class | split | combined |
+| --- | --- | --- | --- | --- |
+| 0 | Butterflyfish | 空 | 是 | 是 |
+| 1 | Haemulidae | 空 | 是 | 是 |
+| 2 | Snapper | 空 | 是 | 是 |
+| 3 | Barramundi cod | 空 | 是 | 是 |
+| 4 | Humphead wrasse | 空 | 是 | 是 |
+| 5 | Bumphead parrotfish | 空 | 是 | 是 |
+| 6 | Parrotfish | >20cm（既有查找鍵保留） | 是 | 否 |
+| 7 | Moray eel | 空 | 是 | 是 |
+| 8 | Grouper | <30cm | 是 | 否 |
+| 9 | Grouper | 30-40 cm | 是 | 否 |
+| 10 | Grouper | 40-50 cm | 是 | 否 |
+| 11 | Grouper | 50-60 cm | 是 | 否 |
+| 12 | Grouper | >60 cm | 是 | 否 |
+| 13 | Grouper | 空 | 否 | 是 |
+| 14 | Parrotfish | <20cm | 是 | 否 |
+| 15 | Parrotfish | 空 | 否 | 是 |
+
+- `fish_length_mode` 與 `fish_size_mode` 仍依既有 wire contract 一致；split 為 14 列 × 4 段 = 56 筆，combined 為 9 列 × 4 段 = 36 筆。
+- 模式依正式記錄板是否有同魚種的分級列判斷；歷史 taxon 字典中的其他級距不會變成新版必要輸入列。
+- 發出成功回執前，v5 魚類投稿已檢查 taxon／級距存在、模式相符、正式必要列與重複列。無法對應 taxon 時不再只保存來源後等到實體化才失敗。
+- 實體化、後台新建、後台修改核對與發布共用資料庫模式判斷；v4 維持舊板契約。
+- 沒有將總數拆成級距、加總舊分級替代新填報總數，或為未調查級距補零。migration 不改寫既有 belt_observation 或原始投稿。
+- 圖表維持明確級距查找；未分體長總數不計為鸚哥魚 ≥20 cm 或任何其他級距。匯出沿用獨立 combined 欄位與 NA，原有三種指定格式不改成推測級距。
+- 真實前端產生的 payload 整合測試包含照片、跨裝置三方法續填、兩次核對、實體化、發布、後台逐值讀回、9a／9b／9c、未知白化及獨立疾病。實機部署結果另記於 `backend-acceptance-2027-01-02.md`。
+
+## 7. 其他待確認資料
 
 歷史活動類型只來自明確的 event.activity_id → public_content.data.recruitment_type 關聯。未關聯資料維持未知；補資料需提供 event_db_id 或完整場次識別、對應 activity_id、可靠的調查類型及來源，不由標題或日期推測。
 

@@ -352,7 +352,7 @@ func TestReefDataMaterializeSurvey(t *testing.T) {
 // Real active catalog, never a fixture that omits a whole required board.
 func fillSubmissionCatalog(t *testing.T, ctx context.Context, db DBTX, sub *service.ReefCheckSurveySubmission) {
 	t.Helper()
-	rows, err := db.Query(ctx, `SELECT taxon_group::text,name_en,COALESCE(size_class,'') FROM taxon WHERE is_active AND NOT is_aggregate AND NOT (name_en='Grouper' AND COALESCE(size_class,'')='') AND NOT(taxon_group='rare' AND name_en='Other')`)
+	rows, err := db.Query(ctx, `SELECT taxon_group::text,name_en,COALESCE(size_class,'') FROM taxon WHERE is_active AND NOT is_aggregate AND NOT (name_en IN ('Grouper','Parrotfish') AND COALESCE(size_class,'')='') AND NOT(taxon_group='rare' AND name_en='Other')`)
 	if err != nil {
 		t.Fatal(err)
 	}

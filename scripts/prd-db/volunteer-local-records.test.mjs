@@ -12,7 +12,7 @@ function setup(debug=false){
  w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open')}
  w.eval(fs.readFileSync(new URL('catalog.js',base),'utf8'))
  w.eval(fs.readFileSync(new URL('air-temperature.mjs',base),'utf8').replace(/^export /gm,''))
- w.eval(fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__localRun=source=>eval(source);')
+ w.eval(fs.readFileSync(new URL('entry-contract.mjs',base),'utf8').replace(/^export /gm,'')+'\n'+fs.readFileSync(new URL('app.js',base),'utf8').replace(/^import .*$/gm,'').replace(/\nrender\(\);\ninitApp\(\);/,'\n')+'\nwindow.__localRun=source=>eval(source);')
  const run=source=>w.__localRun(source)
  run(`C.sites=[['小琉球','美人洞','MeiRenDong',1]];records=[Object.assign(fresh({site:'MeiRenDong',date:'2026-11-06',time:'15:40',depth:'5'}),{id:'draft-a',methods:['line'],line:{'0':'1'},step:1}),Object.assign(fresh({site:'MeiRenDong',date:'2026-11-05',time:'09:30',depth:'10'}),{id:'saved-b',methods:['line'],status:'saved',uploaded:true,dbSave:{receipt_id:'RC-FIXTURE'}})];localStorage.setItem(KEY,JSON.stringify(records));state=structuredClone(records[0]);step=0;render();openDrafts();`)
  const click=(action,id)=>{const selector=`[data-action="${action}"]${id?`[data-id="${id}"]`:''}`;const el=w.document.querySelector(selector);assert.ok(el,selector);el.click()}
@@ -92,7 +92,7 @@ test('another tab deleting the active record prevents later auto-save from resur
 
 test('another diver can explicitly keep an independent local record for the same event',()=>{
  const f=setup();try{
-  f.run(`const source=records[0];state=Object.assign(fresh({...source.meta}),{methods:['line'],activity:{id:1,site_ids:[1],start_date:'2026-11-06',end_date:'2026-11-06'},activityCode:'CODE'});step=1;render();metaErrors=()=>[];go(2)`)
+  f.run(`const source=records[0];state=Object.assign(fresh({...source.meta}),{methods:['line'],activity:{id:1,site_ids:[1],start_date:'2026-11-06',end_date:'2026-11-06'},activityCode:'CODE'});verifiedDraft=state.id;activityEvents=[];step=1;render();metaErrors=()=>[];go(2)`)
   assert.ok(f.w.document.querySelector('[data-action="duplicate-independent"]'))
   f.w.document.querySelector('[data-action="duplicate-independent"]').click()
   assert.equal(f.run('step'),2);assert.notEqual(f.run('state.id'),'draft-a')
