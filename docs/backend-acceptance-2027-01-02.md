@@ -22,7 +22,7 @@
 ## 自動化驗證結果
 
 - `go test ./...`：全部套件通過；repository 含隔離 PGlite 資料庫完整測試（49.175 秒）。
-- `scripts/prd-db npm test`：79／79 通過。
+- `scripts/prd-db npm test`：照片補修後 81／81 通過。
 - 後台與地圖 Node tests：38／38 通過。
 - entry-rules、frontend-review、volunteer-contract、語法檢查、`go vet ./...` 及 `git diff --check` 通過。
 - Cloud Build 的 test-frontend、test 以及 build-image 內 Go 測試均通過。
@@ -31,7 +31,8 @@
 
 已建立草稿活動 #179「【驗收測試 2027-01-02】志工 v5 魚類模式（非真實調查）」，僅允許 site 104、2027-01-02，所有待驗收資料均為合成資料。
 
-- 已部署 `97ceeeaa5da3749f56ed7254d1b270e930c57a40`，Cloud Build `871681c7-fee4-47f6-8465-b06f5fd0a166` 成功；`/api/healthz` 回傳 ok。
+- 魚類整合版本 `97ceeeaa5da3749f56ed7254d1b270e930c57a40` 的 Cloud Build `871681c7-fee4-47f6-8465-b06f5fd0a166` 成功；`/api/healthz` 回傳 ok。
+- 最終程式部署版本為 `e35e31a4560bd0e3fdb83ad6ae9fd47d1bce7ad1`，包含照片預覽補修；Cloud Build `58d1ba5c-8a6c-4acf-9544-1c1402b07d78` 成功。實機 `/admin/handboard-photos.js` 回傳 HTTP 200，內容與提交原始碼完全相同。
 - 實機 config 已提供 Parrotfish 列 6／14／15，既有列 ID 不變。
 - #2220 `RC_20270102_STP_1601_5`：三個獨立前端執行環境提交 line、belt_fish、belt_invert，回執 RC-S-6／7／8 均為 HTTP 201。魚類為 split 56 筆，三份來源、照片和記錄者分開保存。verify 回傳三方法完成、can_continue=false。
 - #2221 `RC_20270102_STP_1602_10`：combined 36 筆，回執 RC-S-9，HTTP 201。鸚哥魚四段各 7、石斑四段各 3，36 列的 size_class 均為空。
@@ -44,3 +45,12 @@
 ## 實機照片預覽補修
 
 實際檢查圖片像素發現既有後台直接以 img URL 讀取管理端圖片，但該端點需要 X-CSRF-Token，導致圖片無法顯示。改用既有 apiFetch 取得授權的 image blob，再提供預覽與原圖連結；不在網址放 token，不修改驗證中介層。切換／移除審核頁會釋放 blob URL，失敗時顯示可重試訊息。新增授權載入、過期回應、失敗與資源釋放測試。
+
+
+部署後重新載入 Chrome 後台，#2220 的底質、魚類、無脊椎三張照片，以及 #2221 的魚類照片，均以授權 blob 正常顯示；四張圖片皆為 complete=true、naturalWidth=8、naturalHeight=8，與上傳的合成 PNG 一致。
+
+## 尚待另一位管理員完成的驗收
+
+既有流程拒絕同一帳號自我確認；第一位為 hcchien@gmail.com。使用者回報「完成第二位核對」不可按，實機按鈕 disabled，頁面顯示「須由另一位管理員確認；合併者無法自行確認」。部署後重讀，兩筆的第二位核對／時間仍為「尚未核對」，因此維持 merged／draft，未發布。
+
+需由不同於第一位核對者的既有管理員，在測試機 https://coast-monitoring-dev-1011078206374.asia-east1.run.app/admin/ 對 #2220、#2221 完成第二位核對，才能接續實機發布與公開讀回驗收。隔離測試已使用不同的兩個管理員完成雙人核對、正式實體化、發布、後台讀回與尺寸圖表驗證；此結果不代表實機已發布。
